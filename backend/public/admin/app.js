@@ -2,6 +2,8 @@
 const $=id=>document.getElementById(id);
 let authGeneration=0;
 const bulkSelection=new Map();
+const selectedImports = new Map();
+let importsBusy = false;
 let csrf='',status='PENDING',rows=[],nextCursor=null,selectedId=null,busy=false,categoryNames=new Map();
 function notice(message='',success=false){$('notice').textContent=message;$('notice').classList.toggle('success',success);}
 function element(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
@@ -15,10 +17,10 @@ async function api(path,options={}){
     }
     return data;
 }
-function showLogin(){feedChanges=[];feedChangeErrors.clear();$('feed-changes').replaceChildren();$('feed-changes-status').textContent='';setFeedChangesBusy(false);bulkSelection.clear();authGeneration++;csrf='';rows=[];selectedId=null;$('review-view').hidden=true;$('account').hidden=true;$('login-view').hidden=false;$('queue').replaceChildren();$('detail').replaceChildren();$('imports').replaceChildren();}
+function showLogin(){feedChanges=[];feedChangeErrors.clear();$('feed-changes').replaceChildren();$('feed-changes-status').textContent='';setFeedChangesBusy(false);bulkSelection.clear();authGeneration++;csrf='';rows=[];selectedId=null;$('review-view').hidden=true;$('account').hidden=true;$('login-view').hidden=false;$('queue').replaceChildren();$('detail').replaceChildren();resetImports();}
 function showReview(session){authGeneration++;csrf=session.csrfToken;$('username').textContent=session.username;$('account').hidden=false;$('login-view').hidden=true;$('review-view').hidden=false;}
 async function referenceData(){
-    try{const categories=await api('/api/v1/categories');categoryNames=new Map(categories.items.map(x=>[x.id,x.name]));}
+    try{const categories=await api('/api/v1/categories');categoryNames=new Map(categories.items.filter(x=>x.slug!=='other').map(x=>[x.id,x.name]));}
     catch{notice('Reference names could not load. IDs are shown where needed; refresh to retry.');}
 }
 function tag(state){return element('span',state.toLowerCase(),`tag ${state.toLowerCase()}`);}
@@ -173,7 +175,7 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
     const price=importField(eventFields,'Price in USD (optional; 0 = Free)',event.priceAmount ?? '','number');
     price.min='0';price.step='0.01';
     const website=importField(eventFields,'Event website (optional)',event.sourceUrl || '','url');
-    const categories=element('fieldset',undefined,'category-options');categories.append(element('legend','Categories (optional)'));
+    const categories=element('fieldset',undefined,'category-options');categories.append(element('legend','Categories (optional; none appears under Other)'));
     const categoryInputs=[];
     for(const [categoryId,name] of categoryNames){
         const label=element('label',name),input=element('input');input.type='checkbox';input.value=categoryId;
@@ -329,8 +331,50 @@ function importField(form, labelText, value = '', type = 'text') {
     return input;
 }
 
+function updateImportSelection() {
+    const checkboxes = $('imports').querySelectorAll('input[data-import-select]');
+    $('imports-bulk').hidden = !checkboxes.length;
+    $('imports-selection-count').textContent = selectedImports.size + ' selected';
+    $('imports-check').disabled = importsBusy;
+    for (const id of ['imports-approve', 'imports-reject', 'imports-clear']) {
+        $(id).disabled = importsBusy || !selectedImports.size;
+    }
+    for (const checkbox of checkboxes) {
+        checkbox.disabled = importsBusy || (!checkbox.checked && selectedImports.size >= 50);
+    }
+}
+function setImportsBusy(value) {
+    importsBusy = value;
+    $('imports').inert = value;
+    updateImportSelection();
+}
+function resetImports() {
+    selectedImports.clear();
+    $('imports').replaceChildren();
+    $('imports-status').textContent = '';
+    $('imports-outcomes').replaceChildren();
+    $('imports-outcomes').hidden = true;
+    setImportsBusy(false);
+}
+function removeImport(row, id) {
+    selectedImports.delete(id);
+    row.remove();
+    updateImportSelection();
+}
+
 function renderImport(feed, item) {
+    const row = element('div', undefined, 'queue-row');
+    const checkbox = element('input');
+    checkbox.type = 'checkbox';
+    checkbox.dataset.importSelect = '';
+    checkbox.setAttribute('aria-label', 'Select feed event: ' + item.title);
+    checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedImports.set(item.id, { source: feed.source, id: item.id, title: item.title });
+        else selectedImports.delete(item.id);
+        updateImportSelection();
+    });
     const card = element('details', undefined, 'queue-item');
+    row.append(checkbox, card);
     card.append(element('summary', item.title));
     const schedule = item.schedule;
     if (schedule) {
@@ -338,9 +382,12 @@ function renderImport(feed, item) {
         card.append(element('p', schedule.startDate + ' · ' + time));
     }
     card.append(element('p', item.venue || 'Venue missing from feed'));
+    const tags = (item.categorySlugs || []).map(slug => slug[0].toUpperCase() + slug.slice(1));
+    card.append(element('p', tags.length ? 'Feed categories: ' + tags.join(', ') : 'No matched feed categories. Appears under Other.'));
     const link = sourceLink(item.url);
     if (link) card.append(link);
     if (item.issue) card.append(element('p', item.issue));
+    if (item.description) card.append(element('p', item.description));
     if (item.queuedStatus) card.append(element('p', 'Already imported · ' + item.queuedStatus));
     if (item.queuedStatus !== 'APPROVED') {
         const dismiss = element('button', 'Dismiss from feed', 'danger');
@@ -351,19 +398,19 @@ function renderImport(feed, item) {
                 await api('/admin/api/event-imports/dismiss', { method: 'POST', body: JSON.stringify({
                     source: feed.source, id: item.id
                 }) });
-                card.remove();
+                removeImport(row, item.id);
                 notice('Event dismissed. Future feed checks will skip it.', true);
                 await loadQueue();
             } catch (error) { notice(error.message); dismiss.disabled = false; }
         });
         card.append(dismiss);
     }
-    if (item.issue || item.queuedStatus) return card;
+    if (item.issue || item.queuedStatus) return row;
 
     const form = element('form');
     const category = element('select');
-    category.required = false;
-    category.append(new Option('Other (default)', ''));
+    category.append(new Option('Keep matched feed categories', ''));
+    category.append(new Option('No categories', 'none'));
     for (const [id, name] of categoryNames) category.append(new Option(name, id));
     const categoryLabel = element('label', 'Category');
     categoryLabel.append(category);
@@ -383,57 +430,94 @@ function renderImport(feed, item) {
         queue.disabled = true;
         try {
             await api('/admin/api/event-imports', { method: 'POST', body: JSON.stringify({
-                source: feed.source, id: item.id, categoryId: category.value || undefined, venue: choice
+                source: feed.source, id: item.id, categoryId: category.value === 'none' ? null : category.value || undefined, venue: choice
             }) });
-            card.remove();
+            removeImport(row, item.id);
             notice('Imported event is ready for review.', true);
             if (status === 'PENDING') await loadQueue();
         } catch (error) { notice(error.message); queue.disabled = false; }
     });
     card.append(form);
-    return card;
+    return row;
 }
 
-async function previewImports() {
+async function previewImports({ refresh = false } = {}) {
     const generation = authGeneration;
-    const button = $('imports-preview');
-    button.disabled = true;
-    $('imports').replaceChildren(element('p', 'Checking the event feeds…'));
+    const container = $('imports');
+    selectedImports.clear();
+    container.replaceChildren(element('p', 'Checking the event feeds…'));
+    updateImportSelection();
     try {
-        const { feeds } = await api('/admin/api/event-imports');
+        const { feeds } = await api('/admin/api/event-imports' + (refresh ? '?refresh=true' : ''));
         if (generation !== authGeneration) return;
-        $('imports').replaceChildren();
+        container.replaceChildren();
         for (const feed of feeds) {
             const section = element('section');
             section.append(element('h3', feed.name));
             if (feed.note) section.append(element('p', feed.note));
             section.append(element('p', feed.error || (feed.records
-                ? feed.records + ' events received · ' + feed.items.length + ' new in preview · ' +
+                ? feed.records + ' events received · ' + feed.items.length + ' new · ' +
                     (feed.records - feed.items.length) + ' already imported or filtered'
                 : 'The source returned no events.')));
             feed.items.forEach(item => section.append(renderImport(feed, item)));
-            $('imports').append(section);
+            container.append(section);
         }
     } catch (error) {
-        if (generation === authGeneration) $('imports').replaceChildren(element('p', error.message));
-    } finally { button.disabled = false; }
+        if (generation === authGeneration) container.replaceChildren(element('p', error.message));
+    } finally {
+        if (generation === authGeneration) updateImportSelection();
+    }
 }
-$('imports-preview').addEventListener('click', previewImports);
-$('imports-sync').addEventListener('click', async () => {
-    const button = $('imports-sync');
-    button.disabled = true;
-    try {
-        const result = await api('/admin/api/event-imports/sync', { method: 'POST', body: '{}' });
-        const detail = result.needsReview ? ' ' + result.needsReview + ' need their details reviewed.' : '';
-        const unavailable = result.unavailable ? ' ' + result.unavailable + ' feed(s) unavailable.' : '';
-        notice((result.accepted || 0) + ' feed event(s) accepted. ' + result.queued + ' added to Pending.' + (result.duplicates?' '+result.duplicates+' duplicate(s) skipped.':'') + detail + unavailable, true);
-        await loadQueue();
-        await previewImports();
-        await loadFeedChanges();
-    } catch (error) { notice(error.message); }
-    finally { button.disabled = false; }
+$('imports-check').addEventListener('click', async () => {
+    if (importsBusy) return;
+    const generation = authGeneration;
+    resetImports();
+    setImportsBusy(true);
+    try { await previewImports({ refresh: true }); }
+    finally { if (generation === authGeneration) setImportsBusy(false); }
+});
+$('imports-clear').addEventListener('click', () => {
+    selectedImports.clear();
+    for (const checkbox of $('imports').querySelectorAll('input[data-import-select]')) checkbox.checked = false;
+    updateImportSelection();
 });
 
+async function reviewSelectedImports(action) {
+    if (importsBusy || !selectedImports.size) return;
+    const generation = authGeneration;
+    const selections = new Map(selectedImports);
+    const resultsList = $('imports-outcomes');
+    const output = $('imports-status');
+    setImportsBusy(true);
+    output.textContent = (action === 'approve' ? 'Approving ' : 'Rejecting ') + selections.size + ' selected event(s)…';
+    resultsList.replaceChildren();
+    resultsList.hidden = true;
+    try {
+        const entries = [...selections.values()].map(({ source, id }) => ({ source, id }));
+        const { results } = await api('/admin/api/event-imports/bulk', { method: 'POST', body: JSON.stringify({ action, entries }) });
+        if (generation !== authGeneration) return;
+        const count = { APPROVED: 0, REJECTED: 0, SKIPPED: 0, FAILED: 0 };
+        for (const result of results) {
+            count[result.status]++;
+            if (result.message) {
+                const title = selections.get(result.id)?.title || 'Feed event';
+                const label = result.status === 'SKIPPED' ? 'Skipped' : 'Needs attention';
+                resultsList.append(element('li', label + ': ' + title + ' — ' + result.message));
+            }
+        }
+        output.textContent = (action === 'approve' ? count.APPROVED + ' approved.' : count.REJECTED + ' rejected.') +
+            (count.SKIPPED ? ' ' + count.SKIPPED + ' skipped.' : '') +
+            (count.FAILED ? ' ' + count.FAILED + ' could not be reviewed.' : '');
+        resultsList.hidden = !resultsList.childElementCount;
+        await Promise.all([previewImports(), loadQueue()]);
+    } catch (error) {
+        if (generation === authGeneration) output.textContent = error.message;
+    } finally {
+        if (generation === authGeneration) setImportsBusy(false);
+    }
+}
+$('imports-approve').addEventListener('click', () => reviewSelectedImports('approve'));
+$('imports-reject').addEventListener('click', () => reviewSelectedImports('reject'));
 
 function venueEditor(parent, initial = {}, proposedVenue = false) {
     const fieldset=element('fieldset');
@@ -559,12 +643,10 @@ for(const id of ['listing-origin','include-past'])$(id).addEventListener('change
 
 function renderBulk(){
     $('selection-count').textContent=bulkSelection.size+' selected';$('bulk-editor').hidden=!bulkSelection.size;
-    $('select-visible').disabled=status==='REJECTED';
     if(bulkSelection.size && !$('bulk-categories').children.length){
         for(const [id,name] of categoryNames){const label=element('label',name),input=element('input');input.type='checkbox';input.value=id;label.prepend(input);$('bulk-categories').append(label);}
     }
 }
-$('select-visible').addEventListener('click',()=>{if(status==='REJECTED')return;rows.slice(0,50).forEach(row=>bulkSelection.set(row.id,row.revision));renderQueue();renderBulk();});
 $('clear-selection').addEventListener('click',()=>{bulkSelection.clear();renderQueue();renderBulk();});
 $('bulk-save').addEventListener('click',async()=>{
     if(busy)return;

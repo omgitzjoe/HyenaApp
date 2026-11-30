@@ -78,6 +78,16 @@ test('six-category migration preserves live events, review payloads, and origina
         assert.deepEqual(pending.request_payload, snapshot);
         assert.deepEqual(pending.payload.event.categoryIds, [ids.entertainment,ids.other].sort());
         assert.equal(pending.revision,1);
+        await db.query('INSERT INTO experience_categories(experience_id,category_id) VALUES($1,$2)',[event.id,ids.other]);
+        await db.exec(migration('011_other_is_uncategorized.sql'));
+        assert.equal((await rows('SELECT count(*)::int AS n FROM experience_categories WHERE category_id=$1',[ids.other]))[0].n,0);
+        assert.deepEqual((await rows('SELECT title FROM experiences'))[0], {title:'Keep this event'});
+        const [cleaned] = await rows('SELECT payload,request_payload,revision FROM event_submissions WHERE id=$1',[submission.id]);
+        assert.deepEqual(cleaned.payload.event.categoryIds,[ids.entertainment]);
+        assert.deepEqual(cleaned.request_payload,snapshot);
+        assert.equal(cleaned.revision,2);
+        await db.exec(migration('011_other_is_uncategorized.sql'));
+        assert.equal((await rows('SELECT revision FROM event_submissions WHERE id=$1',[submission.id]))[0].revision,2);
         const retry = await submitEvent(db,{clientRequestId:submission.client_request_id,payload:snapshot},new Date());
         assert.equal(retry.created,false);
         assert.equal(retry.item.id,submission.id);

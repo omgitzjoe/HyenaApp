@@ -47,22 +47,30 @@ function tribeRows(text) {
         const venue = event.venue || {};
         const title = cleanText(event.title);
         const row = {
-            id: String(event.id || ''), title, url: event.url, description: cleanText(event.description).slice(0, 9000),
+            id: String(event.id || ''), title, url: event.url, description: event.description,
+            fallbackStartDate: event.start_date, fallbackEndDate: event.end_date,
+            fallbackTimeZone: event.timezone,
             venueName: cleanText(venue.venue), address: cleanText(venue.address), city: cleanText(venue.city),
             venue: [cleanText(venue.venue), cleanText(venue.address), cleanText(venue.city)].filter(Boolean).join(', '),
             latitude: venue.geo_lat || venue.latitude, longitude: venue.geo_lng || venue.longitude,
             allDay: event.all_day === true,
             cancelled: event.event_status === 'canceled' || event.event_status === 'cancelled',
-            tags: (event.categories || []).map(category => category.name),
+            tags: [event.categories, event.tags].filter(Array.isArray).flat()
+                .map(tag => cleanText(tag?.name || tag)),
             outsideRegion: Boolean(venue.city) && !towns.has(cleanText(venue.city).toLowerCase())
         };
         try {
             const zone = event.timezone || 'America/Denver';
-            row.start = Temporal.PlainDateTime.from(event.start_date.replace(' ', 'T')).toZonedDateTime(zone).withTimeZone('America/Denver');
-            row.end = Temporal.PlainDateTime.from(event.end_date.replace(' ', 'T')).toZonedDateTime(zone).withTimeZone('America/Denver');
-            if (row.allDay) {
-                row.start = row.start.startOfDay();
-                row.end = row.end.startOfDay().add({ days: 1 });
+            if (row.allDay || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(event.start_date || '')) {
+                row.start = Temporal.PlainDateTime.from(event.start_date.replace(' ', 'T')).toZonedDateTime(zone).withTimeZone('America/Denver');
+                if (row.allDay) row.start = row.start.startOfDay();
+            }
+        } catch { /* A date-only value may have a time in the description. */ }
+        try {
+            const zone = event.timezone || 'America/Denver';
+            if (row.allDay || /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(event.end_date || '')) {
+                row.end = Temporal.PlainDateTime.from(event.end_date.replace(' ', 'T')).toZonedDateTime(zone).withTimeZone('America/Denver');
+                if (row.allDay) row.end = row.end.startOfDay().add({ days: 1 });
             }
         } catch { /* Invalid source times are flagged by normalization. */ }
         return row;
@@ -76,17 +84,21 @@ function simpleCalendarRows(text) {
         const start = node.find('[itemprop="startDate"]').first().attr('content');
         const end = node.find('[itemprop="endDate"]').last().attr('content');
         const link = node.find('a[href*="calendar/event"]').attr('href');
-        if (!start || !end || !link) return;
+        if (!start || !link) return;
         const row = {
             id: new URL(link).searchParams.get('eid') + ':' + start,
             title: node.find('.simcal-event-title').first().text().trim(),
+            description: node.find('.simcal-event-description').first().html(),
+            fallbackStartDate: start, fallbackEndDate: end,
             venueName: 'Madison Library District', venue: 'Madison Library District, 73 N Center St, Rexburg',
             address: '73 N Center St', city: 'Rexburg',
             url: 'https://www.madisonlib.org/main-calendar/'
         };
         try {
             row.start = Temporal.Instant.from(start).toZonedDateTimeISO('America/Denver');
-            row.end = Temporal.Instant.from(end).toZonedDateTimeISO('America/Denver');
+        } catch { /* Date-only values are considered by normalization. */ }
+        try {
+            if (end) row.end = Temporal.Instant.from(end).toZonedDateTimeISO('America/Denver');
         } catch { /* Invalid source times are flagged by normalization. */ }
         rows.push(row);
     });

@@ -14,6 +14,8 @@ const {parseSubmission}=require('../validation/submission');
 const {reviewSubmission}=require('../services/submissions');
 const {requestLimit}=require('../middleware/requestLimits');
 let db,pool,server,base,env,session,curatorKey;
+let additionalRexburgEvents=[];
+let includeScheduleFixtures = false;
 const ids={};const now=()=>new Date();const quiet={error(){},warn(){}};
 const pass='test-only-long-password';const skip=(req,res,next)=>next();
 function event(venue={businessId:ids.business}){
@@ -56,15 +58,23 @@ before(async()=>{
   const start = new Date(Date.now() + 2*86400000);
   start.setUTCHours(18, 0, 0, 0);
   return Response.json({events:[{
-   id:51, title:'Community lantern walk', venue:'Open Studio',
+   id:51, title:'Community lantern walk', venue:'Open Studio', filter_name:['Arts','Food & Drink','Other'],
    start_at:start.toISOString(), end_at:new Date(start.getTime()+3600000).toISOString()
   }, {
    id:52, title:'City Hall Closed', filter_name:['Closure'],
    start_at:start.toISOString(), end_at:new Date(start.getTime()+3600000).toISOString()
   }, ...['Christmas Day', 'Christmas Concert', 'Winter craft fair'].map((title, index) => ({
    id:53+index, title, venue:'100 Main St, Rexburg, ID', latitude:43.8231, longitude:-111.7924,
-   start_at:start.toISOString(), end_at:new Date(start.getTime()+3600000).toISOString()
-  }))]});
+   start_at:start.toISOString(), end_at:new Date(start.getTime()+3600000).toISOString(),
+   filter_name: index === 1 ? ['Concert', 'Family-Friendly', 'Other'] : []
+  })), ...additionalRexburgEvents, ...(includeScheduleFixtures ? [
+   {id:71,title:'Description schedule test',venue:'Open Studio',start_at:start.toISOString().slice(0,10),
+    description:'<p>Doors open at 6 PM</p><p><strong>Show starts at</strong> 6:30 PM to 7:45 PM.</p>'},
+   {id:72,title:'Description doors only test',venue:'Open Studio',start_at:start.toISOString().slice(0,10),
+    description:'<p>Doors open at 8 PM</p><p>Registration closes at 9 PM</p>'},
+   {id:73,title:'Structured midnight test',venue:'Open Studio',start_at:start.toISOString().slice(0,10)+'T00:00:00' + (new Intl.DateTimeFormat('en-US',{timeZone:'America/Denver',timeZoneName:'longOffset'}).formatToParts(start).find(p=>p.type==='timeZoneName').value.replace('GMT','')),
+    timezone:'America/Phoenix',description:'<p>Show starts at 10 PM</p>'}
+  ] : [])]});
  };
  const venueLookup={
   search:async()=>[{name:'Open Studio',address:'1 Test St',city:'Rexburg',latitude:43.8231,longitude:-111.7924,label:'Open Studio, 1 Test St, Rexburg'}],
@@ -316,6 +326,7 @@ test('admin feed preview is read-only and selected events are queued once with s
  assert.equal(parks.records, 0);
  const candidate = rexburg.items.find(item => item.title === 'Community lantern walk');
  assert.equal(candidate.issue, null);
+ assert.deepEqual(candidate.categorySlugs,['arts','food']);
  assert.equal(rexburg.hidden, 2);
  assert.ok(!rexburg.items.some(item => ['Christmas Day','City Hall Closed'].includes(item.title)));
  assert.ok(rexburg.items.some(item => item.title === 'Christmas Concert'));
@@ -332,6 +343,7 @@ test('admin feed preview is read-only and selected events are queued once with s
  const row = (await db.query('SELECT payload FROM event_submissions WHERE id=$1',[queued.body.item.id])).rows[0];
  assert.equal(row.payload.event.sourceUrl, 'https://www.rexburg.org/events?id=51');
  assert.equal(row.payload.event.priceAmount, null);
+ assert.deepEqual(row.payload.event.categoryIds,[ids.category]);
  const next = await request(route, undefined, true);
  assert.ok(!next.body.feeds[1].items.some(item => item.id === candidate.id));
 });
@@ -339,7 +351,7 @@ test('admin feed preview is read-only and selected events are queued once with s
 
 test('feed sync queues qualified events once and remembers dismissals before and after queueing', async () => {
  const route = '/admin/api/event-imports';
- await db.query("INSERT INTO categories(id,name,slug) VALUES ($1,'Community (Feed Test)','hyena-seed-community') ON CONFLICT (slug) DO NOTHING",[randomUUID()]);
+ await db.query("INSERT INTO categories(name,slug) VALUES ('Entertainment','entertainment'),('Family','family') ON CONFLICT (slug) DO NOTHING");
  const initial = await request(route, undefined, true);
  const items = initial.body.feeds[1].items;
  const fair = items.find(item => item.title === 'Winter craft fair');
@@ -352,7 +364,10 @@ test('feed sync queues qualified events once and remembers dismissals before and
  assert.equal(synced.body.accepted, 2);
  assert.equal((await request(route+'/sync', {}, true)).body.queued, 0);
  const status = async id => (await db.query('SELECT status,published_experience_id AS published FROM event_submissions WHERE client_request_id=$1',[id])).rows[0];
- assert.equal((await status(concert.id)).status,'APPROVED');
+ const published = await status(concert.id);
+ assert.equal(published.status,'APPROVED');
+ const {rows:tags}=await db.query('SELECT c.slug FROM experience_categories ec JOIN categories c ON c.id=ec.category_id WHERE ec.experience_id=$1 ORDER BY c.slug',[published.published]);
+ assert.deepEqual(tags.map(tag=>tag.slug),['entertainment','family']);
  assert.equal((await status(fair.id)).status, 'REJECTED');
  const concertRow=(await db.query('SELECT id FROM event_submissions WHERE client_request_id=$1',[concert.id])).rows[0];
  assert.equal((await request('/admin/api/submissions/'+concertRow.id+'/undo',{},true)).status,200);
@@ -364,6 +379,87 @@ test('feed sync queues qualified events once and remembers dismissals before and
  assert.ok(!visible.some(item => [fair.id,concert.id].includes(item.id)));
 });
 
+
+test('check feeds is read-only; batch preview approval and rejection affect only selected events', async () => {
+ const previewRoute='/admin/api/event-imports';
+ const batchRoute=previewRoute+'/bulk';
+ const start=new Date(Date.now()+4*86400000);
+ const make = (id,title) => ({
+  id,title,venue:'Open Studio',latitude:43.8231,longitude:-111.7924,filter_name:['Arts','Family-Friendly','Other'],
+  start_at:start.toISOString(),end_at:new Date(start.getTime()+3600000).toISOString()
+ });
+ const malformed = make(551006,'Preview test needs a schedule');
+ delete malformed.start_at;
+ additionalRexburgEvents=[
+  make(551001,'Preview test Publish'),
+  make(551002,'Preview test Publish'),
+  make(551003,'Preview test Reject'),
+  make(551004,'Preview test Leave alone'),
+  malformed
+ ];
+ try {
+  const dashboard=await fetch(base+'/admin/').then(r=>r.text());
+  assert.match(dashboard,/id="imports-check"/);
+  assert.match(dashboard,/id="imports-approve"/);
+  assert.match(dashboard,/id="imports-reject"/);
+  assert.doesNotMatch(dashboard,/id="(?:imports-sync|imports-preview|select-visible)"/);
+  const count=async()=>Number((await db.query("SELECT count(*) AS n FROM event_submissions WHERE payload#>>'{event,title}' LIKE 'Preview test %'")).rows[0].n);
+  const before=await count();
+  const view=await request(previewRoute+'?refresh=true',undefined,true);
+  assert.equal(view.status,200);
+  const candidates=view.body.feeds.find(feed=>feed.source==='rexburg').items;
+  const first=candidates.find(item=>item.url.endsWith('=551001'));
+  const duplicate=candidates.find(item=>item.url.endsWith('=551002'));
+  const rejection=candidates.find(item=>item.url.endsWith('=551003'));
+  const untouched=candidates.find(item=>item.url.endsWith('=551004'));
+  const missing=candidates.find(item=>item.url.endsWith('=551006'));
+  assert.ok(first && duplicate && rejection && untouched && missing);
+  assert.equal(await count(),before);
+  const entries=[first,duplicate,missing].map(item=>({source:'rexburg',id:item.id}));
+  const approval={action:'approve',entries};
+  assert.equal((await request(batchRoute,approval)).status,401);
+  assert.equal((await request(batchRoute,approval,true,{'X-CSRF-Token':'bad'})).status,403);
+  for(const body of [
+   {action:'approve',entries:[]},
+   {action:'approve',entries:[entries[0],entries[0]]},
+   {action:'publish',entries},
+   {action:'approve',entries:[{source:'fake-source',id:first.id}]},
+   {action:'approve',entries:Array.from({length:51},()=>({source:'rexburg',id:randomUUID()}))}
+  ])assert.equal((await request(batchRoute,body,true)).status,400);
+
+  const approve=await request(batchRoute,approval,true);
+  assert.equal(approve.status,200,JSON.stringify(approve.body));
+  assert.deepEqual(approve.body.results.map(result=>result.status),['APPROVED','SKIPPED','FAILED']);
+  assert.match(approve.body.results[1].message,/already published/i);
+  assert.match(approve.body.results[2].message,/schedule/i);
+  const saved=async item=>(await db.query("SELECT status,reviewed_by,source_snapshot,published_experience_id FROM event_submissions WHERE client_request_id=$1",[item.id])).rows[0];
+  const approved=await saved(first);
+  assert.equal(approved.status,'APPROVED');
+  assert.equal(approved.reviewed_by,env.ADMIN_USERNAME);
+  assert.equal(approved.source_snapshot.title,first.title);
+  const publicEvent=await request('/api/v1/experiences/'+approved.published_experience_id);
+  assert.equal(publicEvent.status,200);
+  const publicTags=(await db.query('SELECT c.slug FROM experience_categories ec JOIN categories c ON c.id=ec.category_id WHERE experience_id=$1 ORDER BY c.slug',[approved.published_experience_id])).rows;
+  assert.deepEqual(publicTags.map(tag=>tag.slug),['arts','family']);
+  assert.equal(await saved(duplicate),undefined,'duplicate approval must roll back its submission');
+  assert.equal(await saved(missing),undefined);
+  assert.equal(await saved(untouched),undefined);
+
+  const reject=await request(batchRoute,{action:'reject',entries:[first,rejection].map(item=>({source:'rexburg',id:item.id}))},true);
+  assert.equal(reject.status,200);
+  assert.deepEqual(reject.body.results.map(result=>result.status),['SKIPPED','REJECTED']);
+  assert.equal((await saved(first)).status,'APPROVED','a stale selection cannot reject a published listing');
+  assert.equal((await saved(rejection)).status,'REJECTED');
+  const retry=await request(batchRoute,{action:'reject',entries:[{source:'rexburg',id:rejection.id}]},true);
+  assert.equal(retry.body.results[0].status,'SKIPPED');
+  const next=(await request(previewRoute,undefined,true)).body.feeds.find(feed=>feed.source==='rexburg').items;
+  assert.ok(!next.some(item=>[first.id,rejection.id].includes(item.id)));
+  assert.ok(next.some(item=>item.id===untouched.id));
+ } finally {
+  additionalRexburgEvents=[];
+  await request(previewRoute+'?refresh=true',undefined,true);
+ }
+});
 
 test('undo approval withdraws the published event and allows reapproval without recreating its venue', async () => {
  const submitted = await submit();
@@ -569,6 +665,21 @@ test('clearing optional categories keeps the listing discoverable under Other',a
  const other=(await db.query("SELECT id FROM categories WHERE slug='other'")).rows[0].id;
  const found=await request('/api/v1/experiences?latitude=43.8231&longitude=-111.7924&radiusMiles=100&window=all&categoryIds='+other+'&q='+encodeURIComponent(body.event.title));
  assert.equal(found.status,200,JSON.stringify(found.body));assert.ok(found.body.items.some(e=>e.id===approved.experienceId));
+});
+
+test('legacy Other assignment is normalized before storage and equivalent retries remain idempotent', async () => {
+ const [{id:other}] = (await db.query("SELECT id FROM categories WHERE slug='other'")).rows;
+ const body=event();body.event.categoryIds=[other,ids.category];
+ const submitted=await submit(body);
+ const retry=await request('/api/v1/submissions',{...body,event:{...body.event,categoryIds:[ids.category]}});
+ assert.equal(retry.status,200,JSON.stringify(retry.body));assert.equal(retry.body.item.id,submitted.id);
+ const changed=await request('/api/v1/submissions',{...body,event:{...body.event,categoryIds:[]}});
+ assert.equal(changed.status,409);
+ const approved=await reviewSubmission(pool,submitted.id,'APPROVED','reviewer');
+ const stored=(await db.query('SELECT category_id FROM experience_categories WHERE experience_id=$1',[approved.experienceId])).rows;
+ assert.deepEqual(stored,[{category_id:ids.category}]);
+ const found=await request('/api/v1/experiences?latitude=43.8231&longitude=-111.7924&radiusMiles=100&window=all&categoryIds='+other+'&q='+encodeURIComponent(body.event.title));
+ assert.equal(found.status,200);assert.equal(found.body.items.length,0);
 });
 
 test('a duplicate found through a venue alias does not leave an unused new venue',async()=>{
@@ -810,4 +921,26 @@ test('a single feed occurrence cannot overwrite or cancel a manually curated wee
   assert.deepEqual(item.body.item.weekdays,[1]);
   assert.equal(item.body.item.startTime,'18:00:00');
  }
+});
+
+
+test('admin calendar import uses explicit description schedule and queues access-only times for review', async () => {
+ includeScheduleFixtures = true;
+ try {
+  const result = await request('/admin/api/event-imports/sync', {}, true);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const {rows} = await db.query(`SELECT status,payload FROM event_submissions WHERE payload#>>'{event,title}' IN
+    ('Description schedule test','Description doors only test','Structured midnight test')`);
+  assert.equal(rows.length,3);
+  const scheduled = rows.find(row=>row.payload.event.title==='Description schedule test');
+  assert.equal(scheduled.status,'APPROVED');
+  assert.equal(scheduled.payload.event.schedule.startTime.slice(0,5),'18:30');
+  assert.equal(scheduled.payload.event.schedule.endTime.slice(0,5),'19:45');
+  const accessOnly = rows.find(row=>row.payload.event.title==='Description doors only test');
+  assert.equal(accessOnly.status,'PENDING');
+  assert.equal(accessOnly.payload.event.schedule.startTime,undefined);
+  const midnight = rows.find(row=>row.payload.event.title==='Structured midnight test');
+  assert.equal(midnight.status,'APPROVED');
+  assert.equal(midnight.payload.event.schedule.startTime.slice(0,5),'00:00');
+ } finally { includeScheduleFixtures = false; }
 });

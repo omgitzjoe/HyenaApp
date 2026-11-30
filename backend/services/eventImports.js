@@ -6,7 +6,10 @@ const { createVenueLookup } = require('./venueLookup');
 const { submitEvent, reviewSubmission } = require('./submissions');
 const { ReviewError } = require('./publishExperience');
 const { additionalSources, libraryFallback, tribeRows, simpleCalendarRows } = require('./localEventSources');
+const { categorySlugs, feedCategoryIndex, feedCategoryIds } = require('./eventCategories');
+const { applyFeedScheduleFallback, descriptionLines, plainDate, plainTime } = require('./feedScheduleFallback');
 const { venueTimeZone, distanceMiles } = require('./venueLocation');
+const feedChanges = require('./feedChanges');
 
 const zone = 'America/Denver';
 const civicTags = new Set(['closure', 'official business', 'city council', 'trash pickup', 'garbage schedule']);
@@ -56,16 +59,20 @@ function calendarRows(text) {
     return calendar.getAllSubcomponents('vevent').map(event => {
         const get = key => event.getFirstPropertyValue(key);
         const geo = get('geo');
+        const tags = event.getAllProperties('categories').flatMap(property => property.getValues());
         const row = {
             latitude:Array.isArray(geo)?geo[0]:null,longitude:Array.isArray(geo)?geo[1]:null,
             id: String(get('uid') || ''), title: get('summary'), venue: get('location'),
-            url: get('url'), cancelled: String(get('status')).toUpperCase() === 'CANCELLED',
-            notice: isCivicNotice(get('summary'), []),
+            description: get('description'), url: get('url'), cancelled: String(get('status')).toUpperCase() === 'CANCELLED',
+            tags,
+            notice: isCivicNotice(get('summary'), tags),
             outsideRegion: /\b(?:Meridian|Boise|Twin Falls|Moab|Salt Lake City)\b/i.test(String(get('location') || '')),
             recurring: ['rrule', 'rdate', 'recurrence-id'].some(key => event.hasProperty(key))
         };
         try {
             row.allDay = get('dtstart')?.isDate === true;
+            row.fallbackTimeZone = event.getFirstProperty('dtstart')?.getParameter('tzid');
+            row.fallbackStartDate = event.hasProperty('dtstart') ? (get('dtstart')?.toString() || 'invalid') : null;
             row.start = calendarTime(event, 'dtstart');
             row.end = calendarTime(event, 'dtend') || (row.allDay ? row.start?.add({ days: 1 }) : null);
         } catch { /* Unrecognized date/time is displayed as a review issue. */ }
@@ -73,24 +80,62 @@ function calendarRows(text) {
     });
 }
 
+const rexburgMonths = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+function rexburgSplitDate(event) {
+    const month = rexburgMonths.indexOf(String(event.month || '').toUpperCase()) + 1;
+    if (!month || !/^\d{4}$/.test(event.year) || !/^\d{1,2}$/.test(event.day)) return null;
+    return plainDate(`${event.year}-${String(month).padStart(2, '0')}-${String(event.day).padStart(2, '0')}`);
+}
+
+function rexburgStructuredTime(instant, formatted, sourceZone, date, displayTime) {
+    try { return Temporal.Instant.from(instant).toZonedDateTimeISO(zone); } catch { /* Try alternate source fields. */ }
+    try {
+        if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(formatted)) {
+            const local = Temporal.PlainDateTime.from(formatted.replace(' ', 'T'));
+            if (date && !local.toPlainDate().equals(date)) return null;
+            return local.toZonedDateTime(sourceZone,{disambiguation:'reject'}).withTimeZone(zone);
+        }
+        const text = String(displayTime || '').trim();
+        if (date && /^(?:0?[1-9]|1[0-2])(?::[0-5]\d)?\s*[ap]\.?m\.?$/i.test(text)) {
+            return date.toPlainDateTime(plainTime(text)).toZonedDateTime(sourceZone,{disambiguation:'reject'}).withTimeZone(zone);
+        }
+    } catch { /* Invalid or ambiguous alternate source fields require review. */ }
+    return null;
+}
+
 function rexburgRows(text) {
     const { events } = JSON.parse(text);
     if (!Array.isArray(events)) throw Error('Expected Rexburg event records.');
     return events.filter(event => event && /^\d+$/.test(String(event.id))).map(event => {
+        const tags = typeof event.filter_name === 'string' ? [event.filter_name] :
+            Array.isArray(event.filter_name) ? event.filter_name : [];
         const row = {
-            id: String(event.id), title: event.title, venue: event.venue || event.address,
+            tags, id: String(event.id), title: event.title, venue: event.venue || event.address,
             url: `${sources.rexburg.page}?id=${event.id}`, allDay: event.all_day === true,
             latitude: event.latitude, longitude: event.longitude,
+            description: event.description,
+            fallbackStartDate: event.start_at, fallbackEndDate: event.end_at,
+            fallbackTimeZone: event.timezone,
             cancelled: /\bcancell?ed\b/i.test(event.title || ''),
-            notice: isCivicNotice(event.title, Array.isArray(event.filter_name) ? event.filter_name : [])
+            notice: isCivicNotice(event.title, tags)
         };
-        try {
-            row.start = Temporal.Instant.from(event.start_at).toZonedDateTimeISO(zone);
-            row.end = Temporal.Instant.from(event.end_at).toZonedDateTimeISO(zone);
-            if (row.allDay && Temporal.ZonedDateTime.compare(row.start, row.end) === 0) {
-                row.end = row.start.add({ days: 1 });
-            }
-        } catch { /* Leave missing or invalid dates for review. */ }
+        const sourceZone = event.timezone || zone;
+        const date = plainDate(event.start_at) || rexburgSplitDate(event);
+        const formattedDate = plainDate(event.formatted_start);
+        row.fallbackStartDate = (date || formattedDate)?.toString() || event.start_at || event.formatted_start;
+        row.fallbackEndDate = event.end_at || event.formatted_end;
+        row.start = rexburgStructuredTime(event.start_at, event.formatted_start, sourceZone, date, event.time);
+        row.end = rexburgStructuredTime(event.end_at, event.formatted_end, sourceZone, plainDate(event.end_at));
+        if (row.allDay) {
+            try {
+                if (!row.start && (date || formattedDate)) row.start = (date || formattedDate).toZonedDateTime(sourceZone).withTimeZone(zone);
+                const endDate = plainDate(row.fallbackEndDate);
+                if (!row.end && endDate) row.end = endDate.toZonedDateTime(sourceZone).withTimeZone(zone);
+                if (row.start && (!row.end || Temporal.ZonedDateTime.compare(row.start,row.end) === 0)) {
+                    row.end = row.start.add({days:1});
+                }
+            } catch { /* Leave missing or invalid dates for review. */ }
+        }
         return row;
     });
 }
@@ -111,9 +156,12 @@ function normalize(source, rows, now) {
     const until = from.toZonedDateTimeISO(zone).add({ days: 60 }).toInstant();
     const seen = new Set();
     const items = [];
-    for (const row of rows) {
+    for (const sourceRow of rows) {
+        const row = { ...sourceRow };
         if (!row.id || seen.has(row.id)) continue;
         seen.add(row.id);
+        const lines = row.description ? descriptionLines(row.description).filter(Boolean) : [];
+        applyFeedScheduleFallback(row, zone, lines);
         if (row.end && Temporal.Instant.compare(row.end.toInstant(), from) <= 0 ||
             row.start && Temporal.Instant.compare(row.start.toInstant(), until) >= 0) continue;
         const title = String(row.title || '').trim().slice(0, 200);
@@ -139,7 +187,9 @@ function normalize(source, rows, now) {
         items.push({
             id: requestId(source, row.id), title: title || 'Untitled event', venue, schedule, url, issue,
             city: row.city || sources[source].city, latitude, longitude,
-            venueName: row.venueName, address: row.address, description: row.description
+            categorySlugs: categorySlugs(row.tags),
+            venueName: row.venueName, address: row.address,
+            description: lines.length ? lines.join(' ').slice(0, 9000) : undefined
         });
     }
     return items.sort((a, b) => (a.schedule?.startDate || '9999').localeCompare(b.schedule?.startDate || '9999') ||
@@ -214,7 +264,8 @@ function createEventImports({ pool, fetcher = fetch, clock = () => new Date(), v
         promise.catch(() => { if (cache.get(source) === entry) cache.delete(source); });
         return promise;
     }
-    async function preview({includeImported=false}={}) {
+    async function preview({includeImported=false,refresh=false}={}) {
+        if (refresh) cache.clear();
         const result = await Promise.allSettled(Object.keys(sources).map(load));
         const feeds = Object.keys(sources).map((source, i) => result[i].status === 'fulfilled'
             ? { source, ...result[i].value }
@@ -245,12 +296,18 @@ function createEventImports({ pool, fetcher = fetch, clock = () => new Date(), v
         return feeds;
     }
     async function queue({ source, id, venue, categoryId }) {
-        const feed = await load(source);
-        const item = feed.items.find(event => event.id === id);
+        const item = (await load(source)).items.find(event => event.id === id);
         if (!item || item.issue) throw new ReviewError(400, 'IMPORT_NOT_READY', 'This event needs manual review before it can be queued.');
+        const categoryIds = categoryId === undefined ? await inferredCategories(item) : categoryId ? [categoryId] : [];
+        return persistQueued(await prepareItem(item, venue, categoryIds), item);
+    }
+    async function inferredCategories(item) {
+        return item.categorySlugs.length ? feedCategoryIds(await feedCategoryIndex(pool), item) : [];
+    }
+    async function prepareItem(item, venue, categoryIds, budget) {
         const parsed = parseSubmission({
-            clientRequestId: id, venue: await venueLookup.venue(venue),
-            event: importEvent(feed, item, [categoryId])
+            clientRequestId: item.id, venue: await venueLookup.venue(venue, { budget }),
+            event: importEvent(item, categoryIds)
         });
         if (!parsed.success) throw new ReviewError(400, 'IMPORT_INVALID', 'Check the category, venue details, coordinates, and event schedule.');
         const resolvedVenue = parsed.data.payload.venue;
@@ -267,11 +324,15 @@ function createEventImports({ pool, fetcher = fetch, clock = () => new Date(), v
         if (local.startsAt !== original.startsAt || local.endsAt !== original.endsAt) {
             throw new ReviewError(400, 'IMPORT_VENUE_TIME_ZONE', 'Choose a venue in the event’s local time zone.');
         }
-        const receipt=await submitEvent(pool, parsed.data, clock(),{sourceKind:'FEED'});
-        if(receipt.created)await pool.query('UPDATE event_submissions SET source_snapshot=$2::jsonb WHERE id=$1',[receipt.item.id,JSON.stringify(require('./feedChanges').snapshot(item))]);
+        return parsed.data;
+    }
+    async function persistQueued(data, item, db = pool) {
+        const receipt = await submitEvent(db, data, clock(), { sourceKind: 'FEED' });
+        if (receipt.created) await db.query('UPDATE event_submissions SET source_snapshot=$2::jsonb WHERE id=$1',
+            [receipt.item.id, JSON.stringify(feedChanges.snapshot(item))]);
         return receipt;
     }
-    function importEvent(feed, item, categoryIds) {
+    function importEvent(item, categoryIds) {
         return {
             title: item.title, description: item.description || null,
             type: 'OTHER', priceAmount: null, sourceUrl: item.url, categoryIds, schedule: item.schedule
@@ -281,104 +342,169 @@ function createEventImports({ pool, fetcher = fetch, clock = () => new Date(), v
         return { name: item.venueName || item.venue || 'Event location', address: item.address || item.venue || null,
             city: item.city, state:'ID', latitude: item.latitude, longitude: item.longitude };
     }
+    function draftPayload(item, categoryIds) {
+        return {
+            venue: { proposal: proposal(item) },
+            event: { ...importEvent(item, categoryIds), schedule: item.schedule || {} }
+        };
+    }
+    async function queueIncomplete(item, categoryIds) {
+        const result = await pool.query(
+            `INSERT INTO event_submissions(id,client_request_id,payload,source_kind) VALUES($1,$2,$3::jsonb,'FEED')
+             ON CONFLICT(client_request_id) DO NOTHING RETURNING id`,
+            [randomUUID(), item.id, JSON.stringify(draftPayload(item, categoryIds))]
+        );
+        return result.rows.length;
+    }
     async function dismiss({ source, id }, username) {
-        const feed = await load(source);
-        const item = feed.items.find(event => event.id === id);
+        const item = (await load(source)).items.find(event => event.id === id);
         if (!item) throw new ReviewError(404, 'IMPORT_NOT_FOUND', 'Refresh the feed to find this event.');
-        const payload = { venue: { proposal: proposal(item) }, event: importEvent(feed, item, []) };
-        payload.event.schedule = payload.event.schedule || {};
+        return dismissItem(item, await inferredCategories(item), username);
+    }
+    async function dismissItem(item, categoryIds, username, onlyNew = false) {
+        const payload = draftPayload(item, categoryIds);
         const result = await pool.query(
             `INSERT INTO event_submissions (id, client_request_id, payload, status, reviewed_by, reviewed_at,source_kind)
              VALUES ($1, $2, $3::jsonb, 'REJECTED', $4, CURRENT_TIMESTAMP, 'FEED')
              ON CONFLICT (client_request_id) DO UPDATE SET status='REJECTED', reviewed_by=EXCLUDED.reviewed_by,
                  reviewed_at=EXCLUDED.reviewed_at
-             WHERE event_submissions.status='PENDING' RETURNING status`,
-            [randomUUID(), id, JSON.stringify(payload), username]
+             WHERE event_submissions.status='PENDING' AND NOT $5::boolean RETURNING status`,
+            [randomUUID(), item.id, JSON.stringify(payload), username, onlyNew]
         );
-        if (result.rows.length) return;
-        const existing = await pool.query('SELECT status FROM event_submissions WHERE client_request_id=$1', [id]);
+        if (result.rows.length) return true;
+        if (onlyNew) return false;
+        const existing = await pool.query('SELECT status FROM event_submissions WHERE client_request_id=$1', [item.id]);
         if (existing.rows[0]?.status !== 'REJECTED') {
             throw new ReviewError(409, 'IMPORT_ALREADY_PUBLISHED', 'This event was published. Review the public listing separately.');
         }
     }
-    async function importEligible() {
-        const feeds = await preview({includeImported:true});
-        const category = await pool.query(
-            "SELECT id FROM categories WHERE slug='other' OR lower(name)='other' ORDER BY slug LIMIT 1"
+    async function findImportVenue(item, budget) {
+        const address = item.address || item.venue.split(',')[0];
+        const matches = await pool.query(
+            `SELECT id,latitude,longitude FROM businesses WHERE is_active AND latitude IS NOT NULL
+             AND longitude IS NOT NULL AND lower(city)=lower($2)
+             AND (lower(regexp_replace(address,'[^a-zA-Z0-9]','','g')) =
+                 lower(regexp_replace($1,'[^a-zA-Z0-9]','','g')) OR lower(name)=lower($3)) LIMIT 2`,
+            [address,item.city,item.venueName || item.venue.split(',')[0]]
         );
-        const categoryId = category.rows[0]?.id;
-        const summary = { accepted:0, queued:0, needsReview:0, duplicates:0, unavailable:feeds.filter(feed=>feed.error).length };
-        const budget = {remaining:4};
-        for (const feed of feeds) {
-            for (const item of feed.items) {
-                if(item.submissionId && ['PENDING','APPROVED'].includes(item.queuedStatus)){
-                    if(await require('./feedChanges').observe(pool,item))continue;
-                }
-                if (item.queuedStatus === 'APPROVED' || item.queuedStatus === 'REJECTED' || item.autoPublishBlocked) continue;
-                if (item.issue && item.issue !== 'Missing or unsupported schedule') continue;
-                if (!item.schedule || item.issue === 'Missing or unsupported schedule' || (!item.venue && !item.venueName && item.latitude == null)) {
-                    const payload={venue:{proposal:proposal(item)},event:importEvent(feed,item,categoryId?[categoryId]:[])};
-                    payload.event.schedule=payload.event.schedule || {};
-                    const added=await pool.query(
-                        `INSERT INTO event_submissions(id,client_request_id,payload,source_kind) VALUES($1,$2,$3::jsonb,'FEED')
-                         ON CONFLICT(client_request_id) DO NOTHING RETURNING id`,
-                        [randomUUID(),item.id,JSON.stringify(payload)]
-                    );
-                    if (added.rows.length) summary.queued++;
-                    summary.needsReview++;
-                    continue;
-                }
-                let venue;
-                const address = item.address || item.venue.split(',')[0];
-                const matches = await pool.query(
-                    `SELECT id,latitude,longitude FROM businesses WHERE is_active AND latitude IS NOT NULL
-                     AND longitude IS NOT NULL AND lower(city)=lower($2)
-                     AND (lower(regexp_replace(address,'[^a-zA-Z0-9]','','g')) =
-                         lower(regexp_replace($1,'[^a-zA-Z0-9]','','g')) OR lower(name)=lower($3)) LIMIT 2`,
-                    [address,item.city,item.venueName || item.venue.split(',')[0]]
-                );
-                if (matches.rows.length === 1 && distanceMiles(
-                    {latitude:43.4917,longitude:-112.0339},matches.rows[0]
-                ) <= 100) venue = {businessId:matches.rows[0].id};
-                else if (item.latitude != null && item.longitude != null) venue={proposal:proposal(item)};
-                else {
-                    try {
-                        const proposed=proposal(item);
-                        const resolved=await venueLookup.resolve(proposed,{budget});
-                        venue={proposal:resolved || proposed};
-                    } catch { /* Lookup outages leave the candidate available for review. */ }
-                }
-                if (!categoryId) { summary.needsReview++; continue; }
-                if (!venue) {
-                    // Preserve incomplete source information for admin correction rather than inventing coordinates.
-                    const payload={venue:{proposal:proposal(item)},event:importEvent(feed,item,[categoryId])};
-                    const added=await pool.query(
-                        `INSERT INTO event_submissions(id,client_request_id,payload,source_kind) VALUES($1,$2,$3::jsonb,'FEED')
-                         ON CONFLICT(client_request_id) DO NOTHING RETURNING id`,
-                        [randomUUID(),item.id,JSON.stringify(payload)]
-                    );
-                    if (added.rows.length) summary.queued++;
-                    summary.needsReview++;
-                    continue;
-                }
-                try {
-                    let submission;
-                    if (item.queuedStatus === 'PENDING') {
-                        const stored=await pool.query('SELECT id FROM event_submissions WHERE client_request_id=$1',[item.id]);
-                        submission=stored.rows[0];
-                    } else {
-                        const result=await queue({source:feed.source,id:item.id,categoryId,venue});
-                        submission=result.item;
+        if (matches.rows.length === 1 && distanceMiles(
+            {latitude:43.4917,longitude:-112.0339},matches.rows[0]
+        ) <= 100) return {businessId:matches.rows[0].id};
+        if (item.latitude != null && item.longitude != null) return {proposal:proposal(item)};
+        try {
+            const proposed = proposal(item);
+            const resolved = await venueLookup.resolve(proposed, { budget });
+            return { proposal: resolved || proposed };
+        } catch { return null; }
+    }
+    async function approveItem(item, venue, categoryIds, username, budget) {
+        const data = await prepareItem(item, venue, categoryIds, budget);
+        const client = await pool.connect();
+        let releaseError;
+        try {
+            await client.query('BEGIN');
+            const receipt = await persistQueued(data, item, client);
+            if (!receipt.created) {
+                await client.query('ROLLBACK');
+                return null;
+            }
+            const result = await reviewSubmission(pool, receipt.item.id, 'APPROVED', username, {}, clock(), client);
+            await client.query('COMMIT');
+            return result;
+        } catch (error) {
+            try { await client.query('ROLLBACK'); }
+            catch (rollbackError) { releaseError = rollbackError; }
+            throw error;
+        } finally {
+            client.release(releaseError);
+        }
+    }
+
+    async function bulkReview(action, entries, username, logger = console) {
+        const bySource = new Map();
+        await Promise.all([...new Set(entries.map(entry => entry.source))].map(async source => {
+            try { bySource.set(source, await load(source)); }
+            catch (error) { logger.warn('Selected feed is unavailable:', source, error.message); }
+        }));
+        const existing = new Set((await pool.query(
+            'SELECT client_request_id FROM event_submissions WHERE client_request_id=ANY($1::uuid[])',
+            [entries.map(entry => entry.id)]
+        )).rows.map(row => row.client_request_id));
+        const categories = await feedCategoryIndex(pool);
+        const budget = { remaining: 4 };
+        const results = [];
+        for (const entry of entries) {
+            const record = (status, message) => results.push({ ...entry, status, ...(message ? { message } : {}) });
+            if (existing.has(entry.id)) {
+                record('SKIPPED', 'Already imported or reviewed. Refresh the preview.');
+                continue;
+            }
+            const feed = bySource.get(entry.source);
+            if (!feed) {
+                record('FAILED', 'Feed temporarily unavailable. Try again.');
+                continue;
+            }
+            const item = feed.items.find(candidate => candidate.id === entry.id);
+            if (!item || (item.issue && item.issue !== 'Missing or unsupported schedule')) {
+                record('SKIPPED', 'No longer eligible for this preview. Refresh the preview.');
+                continue;
+            }
+            try {
+                const categoryIds = feedCategoryIds(categories, item);
+                if (action === 'reject') {
+                    const rejected = await dismissItem(item, categoryIds, username, true);
+                    record(rejected ? 'REJECTED' : 'SKIPPED', rejected ? null : 'Already imported or reviewed.');
+                } else {
+                    if (item.issue) throw new ReviewError(400, 'IMPORT_NOT_READY', item.issue + '.');
+                    if (!item.venue && !item.venueName && (item.latitude == null || item.longitude == null)) {
+                        throw new ReviewError(400, 'IMPORT_VENUE_REQUIRED', 'Open the event to choose a venue and add it to Pending.');
                     }
-                    if (!submission) continue;
-                    const reviewed=await reviewSubmission(pool,submission.id,'APPROVED','Automatic feed import',
-                        {automatic:true,venue},clock());
-                    if (reviewed.status==='APPROVED') summary.accepted++;
-                    if (reviewed.duplicateOf) summary.duplicates++;
-                } catch (error) {
-                    if (!(error instanceof ReviewError)) throw error;
-                    summary.needsReview++;
+                    const venue = await findImportVenue(item, budget);
+                    if (!venue) throw new ReviewError(400, 'IMPORT_VENUE_REQUIRED', 'Venue could not be verified. Open the event to choose a venue and add it to Pending.');
+                    const approved = await approveItem(item, venue, categoryIds, username, budget);
+                    record(approved ? 'APPROVED' : 'SKIPPED', approved ? null : 'Already imported or reviewed.');
                 }
+            } catch (error) {
+                if (error instanceof ReviewError) {
+                    record(['REQUEST_REUSED', 'DUPLICATE_EVENT'].includes(error.code) ? 'SKIPPED' : 'FAILED', error.message);
+                } else {
+                    logger.error('Selected feed event could not be reviewed:', entry.source, entry.id, error.message);
+                    record('FAILED', 'Unable to review this event. Try again.');
+                }
+            }
+        }
+        return results;
+    }
+
+    async function importEligible() {
+        const feeds = await preview({ includeImported: true });
+        const categories = await feedCategoryIndex(pool);
+        const summary = { accepted: 0, queued: 0, needsReview: 0, duplicates: 0, unavailable: feeds.filter(feed => feed.error).length };
+        const budget = { remaining: 4 };
+        for (const item of feeds.flatMap(feed => feed.items)) {
+            if (item.submissionId && await feedChanges.observe(pool, item)) continue;
+            if (item.queuedStatus === 'APPROVED' || item.autoPublishBlocked) continue;
+            if (item.issue && item.issue !== 'Missing or unsupported schedule') continue;
+            const categoryIds = feedCategoryIds(categories, item);
+            try {
+                const venue = !item.issue && item.schedule && (item.venue || item.venueName || item.latitude != null)
+                    ? await findImportVenue(item, budget) : null;
+                if (!venue) {
+                    summary.queued += await queueIncomplete(item, categoryIds);
+                    summary.needsReview++;
+                    continue;
+                }
+                // Pending source drafts still go through the same venue and time-zone checks.
+                const data = await prepareItem(item, venue, categoryIds, budget);
+                const id = item.submissionId || (await persistQueued(data, item)).item.id;
+                const reviewed = await reviewSubmission(pool, id, 'APPROVED', 'Automatic feed import',
+                    { automatic: true, venue: data.payload.venue }, clock());
+                if (reviewed.status === 'APPROVED') summary.accepted++;
+                if (reviewed.duplicateOf) summary.duplicates++;
+            } catch (error) {
+                if (!(error instanceof ReviewError)) throw error;
+                summary.queued += await queueIncomplete(item, categoryIds);
+                summary.needsReview++;
             }
         }
         return summary;
@@ -390,7 +516,7 @@ function createEventImports({ pool, fetcher = fetch, clock = () => new Date(), v
         }
         return runningSync;
     }
-    return { preview, queue, dismiss, sync };
+    return { preview, queue, dismiss, sync, bulkReview };
 }
 
 module.exports = { createEventImports, calendarRows, rexburgRows, normalize, sources };
