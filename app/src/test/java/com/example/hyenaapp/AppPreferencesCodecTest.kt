@@ -3,6 +3,7 @@ package com.example.hyenaapp
 import com.example.hyenaapp.data.repository.AppPreferences
 import com.example.hyenaapp.data.repository.AppPreferencesCodec
 import com.example.hyenaapp.data.repository.DiscoveryFilters
+import com.example.hyenaapp.data.repository.discoveryWindows
 import com.example.hyenaapp.data.repository.parseDiscoveryRadiusMiles
 import org.junit.Assert.*
 import org.junit.Test
@@ -35,6 +36,27 @@ class AppPreferencesCodecTest {
         assertEquals("any", restored.filters.priceMode)
         assertEquals("25.00", restored.filters.maxPrice)
         assertEquals(1, restored.filters.categoryIds.size)
+    }
+
+    @Test
+    fun pickerStartsWithTodayAndKeepsOnlyTheCurrentOptions() {
+        assertEquals(listOf("Today", "Tomorrow", "Calendar", "All dates"), discoveryWindows.map { it.second })
+        for ((window, _) in discoveryWindows) {
+            val choices = AppPreferences(filters = DiscoveryFilters(window = window, date = "2030-05-10".takeIf { window == "date" }))
+            assertEquals(choices, AppPreferencesCodec.decode(AppPreferencesCodec.encode(choices)))
+        }
+    }
+
+    @Test
+    fun retiredWindowsRestoreToTodayWithoutResettingOtherPreferences() {
+        for (retired in listOf("now", "tonight")) {
+            val original = AppPreferences("dark", 7, DiscoveryFilters(
+                query = "Live music", window = retired, priceMode = "free",
+                categoryIds = listOf("00000000-0000-4000-8000-000000000001")
+            ))
+            val restored = AppPreferencesCodec.decode(AppPreferencesCodec.encode(original))
+            assertEquals(original.copy(filters = original.filters.copy(window = "today")), restored)
+        }
     }
 
     @Test

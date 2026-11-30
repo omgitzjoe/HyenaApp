@@ -43,7 +43,7 @@ internal object AppPreferencesCodec {
                 it.takeIf { item -> item.isJsonPrimitive && item.asJsonPrimitive.isString }?.asString?.takeIf(uuid::matches)
             }?.distinct()?.take(20).orEmpty()
             val date = text(f, "date")?.takeIf { runCatching { LocalDate.parse(it) }.isSuccess }
-            val window = text(f, "window")?.takeIf { it in listOf("today", "tonight", "now", "tomorrow", "date", "all") } ?: "today"
+            val window = text(f, "window")?.takeIf { saved -> discoveryWindows.any { it.first == saved } } ?: "today"
             val radius = root.get("radiusMiles")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
                 ?.let { miles -> miles.toInt().takeIf { it.toDouble() == miles && it in discoveryRadiusRange } }
                 ?: DEFAULT_DISCOVERY_RADIUS_MILES

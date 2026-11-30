@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.hyenaapp.data.repository.discoveryWindows
 
 @Composable
 fun DiscoveryWindowPicker(
@@ -17,12 +18,11 @@ fun DiscoveryWindowPicker(
     onCalendarClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val options = listOf("now" to "Now", "tonight" to "Tonight", "tomorrow" to "Tomorrow", "date" to "Calendar", "today" to "Today", "all" to "All dates")
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        options.forEach { (value, label) ->
+        discoveryWindows.forEach { (value, label) ->
             FilterChip(
                 selected = selectedWindow == value,
                 onClick = { if (value == "date") onCalendarClick() else onWindowChange(value) },
