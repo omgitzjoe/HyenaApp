@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 let authGeneration=0;
 const bulkSelection=new Map();
+let bulkReviewBusy=false;
 const selectedImports = new Map();
 let importsBusy = false;
 let csrf='',status='PENDING',rows=[],nextCursor=null,selectedId=null,busy=false,categoryNames=new Map();
@@ -17,7 +18,7 @@ async function api(path,options={}){
     }
     return data;
 }
-function showLogin(){feedChanges=[];feedChangeErrors.clear();$('feed-changes').replaceChildren();$('feed-changes-status').textContent='';setFeedChangesBusy(false);bulkSelection.clear();authGeneration++;csrf='';rows=[];selectedId=null;$('review-view').hidden=true;$('account').hidden=true;$('login-view').hidden=false;$('queue').replaceChildren();$('detail').replaceChildren();resetImports();}
+function showLogin(){feedChanges=[];feedChangeErrors.clear();$('feed-changes').replaceChildren();$('feed-changes-status').textContent='';setFeedChangesBusy(false);bulkSelection.clear();authGeneration++;csrf='';rows=[];selectedId=null;$('review-view').hidden=true;$('account').hidden=true;$('login-view').hidden=false;$('queue').replaceChildren();$('detail').replaceChildren();resetBulkReview();resetImports();}
 function showReview(session){authGeneration++;csrf=session.csrfToken;$('username').textContent=session.username;$('account').hidden=false;$('login-view').hidden=true;$('review-view').hidden=false;}
 async function referenceData(){
     try{const categories=await api('/api/v1/categories');categoryNames=new Map(categories.items.filter(x=>x.slug!=='other').map(x=>[x.id,x.name]));}
@@ -53,8 +54,8 @@ function renderQueue(){
         button.addEventListener('click',()=>{if(!busy)select(row.id);});
         const wrap=element('div',undefined,'queue-row');
         if(status!=='REJECTED'){
-            const checkbox=element('input');checkbox.type='checkbox';checkbox.checked=bulkSelection.has(row.id);checkbox.setAttribute('aria-label','Select '+event.title);
-            checkbox.addEventListener('change',()=>{if(checkbox.checked)bulkSelection.set(row.id,row.revision);else bulkSelection.delete(row.id);renderBulk();});wrap.append(checkbox);
+            const checkbox=element('input');checkbox.type='checkbox';checkbox.checked=bulkSelection.has(row.id);checkbox.disabled=bulkReviewBusy;checkbox.setAttribute('aria-label','Select '+event.title);
+            checkbox.addEventListener('change',()=>{if(bulkReviewBusy)return;if(checkbox.checked)bulkSelection.set(row.id,row.revision);else bulkSelection.delete(row.id);renderBulk();});wrap.append(checkbox);
         }
         wrap.append(button);$('queue').append(wrap);
     });
@@ -96,7 +97,7 @@ async function select(id){
     if(row.status!=='PENDING'){
         const undo = element('button', 'Undo decision · return to Pending');
         undo.addEventListener('click', async () => {
-            if (busy) return;
+            if (busy || bulkReviewBusy) return;
             busy = true;
             undo.disabled = true;
             try {
@@ -224,7 +225,7 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
         LOOKUP_BUSY:'venue.proposal',LOOKUP_UNAVAILABLE:'venue.proposal',INVALID_CATEGORIES:'event.categoryIds'
     };
     async function decision(action){
-        if(busy)return;
+        if(busy || bulkReviewBusy)return;
         clearErrors();notice();
         const body={revision:row.revision};
         const publishing=action==='approve';
@@ -294,7 +295,7 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
 $('login-form').addEventListener('submit',async event=>{event.preventDefault();$('login-button').disabled=true;notice();try{const session=await api('/admin/api/login',{method:'POST',body:JSON.stringify({username:$('login-username').value,password:$('login-password').value})});$('login-password').value='';showReview(session);await referenceData();await loadQueue();await loadReports();await loadFeedChanges();}catch(error){notice(error.message);}finally{$('login-button').disabled=false;}});
 $('logout').addEventListener('click',async()=>{try{await api('/admin/api/logout',{method:'POST',body:'{}'});showLogin();notice('Signed out.',true);}catch(error){notice(error.message);}});
 $('refresh').addEventListener('click',async()=>{notice();await referenceData();await loadQueue();await loadReports();await loadFeedChanges();});$('more').addEventListener('click',()=>loadQueue(true));
-document.querySelectorAll('[data-status]').forEach(button=>button.addEventListener('click',()=>{status=button.dataset.status;selectedId=null;document.querySelectorAll('[data-status]').forEach(x=>x.classList.toggle('active',x===button));notice();loadQueue();}));
+document.querySelectorAll('[data-status]').forEach(button=>button.addEventListener('click',()=>{status=button.dataset.status;selectedId=null;showBulkReviewResults();document.querySelectorAll('[data-status]').forEach(x=>x.classList.toggle('active',x===button));notice();loadQueue();}));
 (async()=>{const generation=authGeneration;try{const session=await api('/admin/api/session');if(generation!==authGeneration)return;showReview(session);await referenceData();await loadQueue();await loadReports();await loadFeedChanges();}catch(error){if(generation!==authGeneration)return;showLogin();if(!/Sign in|again/.test(error.message))notice(error.message);}})();
 
 async function loadReports(){
@@ -643,13 +644,18 @@ for(const id of ['listing-origin','include-past'])$(id).addEventListener('change
 
 function renderBulk(){
     $('selection-count').textContent=bulkSelection.size+' selected';$('bulk-editor').hidden=!bulkSelection.size;
+    const canReview = status === 'PENDING' && bulkSelection.size >= 2;
+    $('bulk-review-actions').hidden = !canReview;
+    $('bulk-approve').disabled = $('bulk-reject').disabled = bulkReviewBusy || !canReview || bulkSelection.size > 50;
+    $('clear-selection').disabled = bulkReviewBusy;
+    $('bulk-save').disabled = bulkReviewBusy;
     if(bulkSelection.size && !$('bulk-categories').children.length){
         for(const [id,name] of categoryNames){const label=element('label',name),input=element('input');input.type='checkbox';input.value=id;label.prepend(input);$('bulk-categories').append(label);}
     }
 }
-$('clear-selection').addEventListener('click',()=>{bulkSelection.clear();renderQueue();renderBulk();});
+$('clear-selection').addEventListener('click',()=>{if(bulkReviewBusy)return;bulkSelection.clear();renderQueue();renderBulk();});
 $('bulk-save').addEventListener('click',async()=>{
-    if(busy)return;
+    if(busy || bulkReviewBusy)return;
     const event={};
     if($('bulk-use-categories').checked)event.categoryIds=[...$('bulk-categories').querySelectorAll('input:checked')].map(input=>input.value);
     if($('bulk-use-price').checked)event.priceAmount=$('bulk-price').value.trim() || null;
@@ -662,6 +668,53 @@ $('bulk-save').addEventListener('click',async()=>{
         notice('Updated '+entries.length+' listings.',true);busy=false;await loadQueue();
     }catch(error){notice(error.message);}finally{busy=false;$('bulk-save').disabled=false;}
 });
+function showBulkReviewResults(message = '', errors = []) {
+    const summary = $('bulk-review-status');
+    const list = $('bulk-review-errors');
+    summary.textContent = message;
+    summary.hidden = !message;
+    list.replaceChildren(...errors.map(error => element('li', error)));
+    list.hidden = !errors.length;
+}
+function resetBulkReview() {
+    bulkReviewBusy = false;
+    showBulkReviewResults();
+    renderBulk();
+}
+async function reviewSelectedPending(action) {
+    if (busy || bulkReviewBusy || status !== 'PENDING' || bulkSelection.size < 2 || bulkSelection.size > 50) return;
+    const generation = authGeneration;
+    const entries = [...bulkSelection].map(([id, revision]) => ({ id, revision }));
+    const titles = new Map(rows.map(row => [row.id, row.payload.event.title]));
+    bulkReviewBusy = true;
+    renderQueue();
+    renderBulk();
+    showBulkReviewResults((action === 'approve' ? 'Approving ' : 'Rejecting ') + entries.length + ' selected events…');
+    try {
+        const { results } = await api('/admin/api/submissions/bulk-review', {
+            method: 'POST', body: JSON.stringify({ action, entries })
+        });
+        if (generation !== authGeneration) return;
+        const expected = action === 'approve' ? 'APPROVED' : 'REJECTED';
+        const completed = results.filter(result => result.status === expected).length;
+        const errors = results.filter(result => result.status !== expected)
+            .map(result => (titles.get(result.id) || 'Selected event') + ': ' + result.message);
+        showBulkReviewResults(completed + (action === 'approve' ? ' approved.' : ' rejected.') +
+            (errors.length ? ' ' + errors.length + ' could not be reviewed.' : ''), errors);
+        await loadQueue();
+    } catch (error) {
+        if (generation === authGeneration) showBulkReviewResults(error.message);
+    } finally {
+        if (generation === authGeneration) {
+            bulkReviewBusy = false;
+            renderQueue();
+            renderBulk();
+        }
+    }
+}
+$('bulk-approve').addEventListener('click', () => reviewSelectedPending('approve'));
+$('bulk-reject').addEventListener('click', () => reviewSelectedPending('reject'));
+
 function sourceSummary(value){
     const s=value.schedule || {},v=value.venue || {};
     const clock=time=>{const match=/^(\d{2}):(\d{2})/.exec(time || '');if(!match)return '';const hour=Number(match[1]);return (hour%12 || 12)+':'+match[2]+(hour<12?' AM':' PM');};

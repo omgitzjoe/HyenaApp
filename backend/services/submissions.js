@@ -50,6 +50,9 @@ async function reviewSubmission(pool,id,action,username,options={},now=new Date(
         if(!result.rows.length) throw new ReviewError(404,'SUBMISSION_NOT_FOUND','Submission not found.');
         const row=result.rows[0];
         if(options.revision!==undefined && options.revision!==row.revision)throw new ReviewError(409,'EDIT_CONFLICT','This entry changed. Refresh before saving again.');
+        if (options.pendingOnly && row.status !== 'PENDING') {
+            throw new ReviewError(409, 'NOT_PENDING', 'This event is no longer Pending.');
+        }
         const editing=action==='EDIT';
         if(editing && !['PENDING','APPROVED'].includes(row.status))throw new ReviewError(409,'EDIT_NOT_ALLOWED','Restore this entry to Pending before editing.');
         if (action === 'PENDING') {

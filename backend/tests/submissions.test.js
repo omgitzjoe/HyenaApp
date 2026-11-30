@@ -692,6 +692,58 @@ test('a duplicate found through a venue alias does not leave an unused new venue
  assert.equal((await db.query('SELECT count(*)::int AS n FROM businesses')).rows[0].n,count);
 });
 
+test('bulk review publishes or rejects only selected current Pending submissions and reports per-item failures', async()=>{
+ const route='/admin/api/submissions/bulk-review';
+ const approval=await submit();
+ const untouched=await submit();
+ const stale=await submit();
+ const invalid=await submit();
+ const previouslyApproved=await submit();
+ const previouslyRejected=await submit();
+ const reject=await submit();
+ const rejectToo=await submit();
+ const entry=(item,revision=0)=>({id:item.id,revision});
+ const body=(action,entries)=>({action,entries});
+ const review=async (action,entries)=>(await request(route,body(action,entries),true)).body.results;
+ const row=async item=>(await db.query('SELECT status,revision,reviewed_by,published_experience_id FROM event_submissions WHERE id=$1',[item.id])).rows[0];
+ await request('/admin/api/submissions/'+stale.id+'/edit',{revision:0,event:{priceAmount:'0'}},true);
+ await request('/admin/api/submissions/'+previouslyApproved.id+'/approve',{revision:0},true);
+ await request('/admin/api/submissions/'+previouslyRejected.id+'/reject',{revision:0},true);
+ await db.query("UPDATE event_submissions SET payload=jsonb_set(payload,'{event,schedule}','{}'::jsonb) WHERE id=$1",[invalid.id]);
+
+ const approvalEntries=[entry(stale),entry(invalid),entry(approval),entry(previouslyApproved,1),entry(previouslyRejected,1),{id:randomUUID(),revision:0}];
+ assert.equal((await request(route,body('approve',approvalEntries))).status,401);
+ assert.equal((await request(route,body('approve',approvalEntries),true,{'X-CSRF-Token':'bad'})).status,403);
+ for(const bad of [
+  body('close',[entry(approval)]),body('approve',[]),body('approve',[entry(approval),entry(approval)]),
+  body('approve',[{id:approval.id}]),
+  body('approve',Array.from({length:51},()=>({id:randomUUID(),revision:0}))
+  )
+ ])assert.equal((await request(route,bad,true)).status,400);
+ const decisions=await review('approve',approvalEntries);
+ assert.deepEqual(decisions.map(x=>x.id),approvalEntries.map(x=>x.id));
+ assert.deepEqual(decisions.map(x=>x.status),['FAILED','FAILED','APPROVED','FAILED','FAILED','FAILED']);
+ assert.match(decisions[0].message,/changed/i);
+ assert.match(decisions[1].message,/event details/i);
+ assert.match(decisions[3].message,/no longer Pending/i);
+ assert.match(decisions[5].message,/not found/i);
+ assert.equal((await row(invalid)).published_experience_id,null);
+ const published=await row(approval);
+ assert.equal(published.status,'APPROVED');
+ assert.equal(published.reviewed_by,env.ADMIN_USERNAME);
+ assert.equal((await request('/api/v1/experiences/'+published.published_experience_id)).status,200);
+ const rejections=await review('reject',[entry(reject),entry(approval,1),entry(rejectToo)]);
+ assert.deepEqual(rejections.map(x=>x.status),['REJECTED','FAILED','REJECTED']);
+ assert.equal((await row(approval)).published_experience_id,published.published_experience_id);
+ for(const item of [untouched,stale,invalid])assert.equal((await row(item)).status,'PENDING');
+ for(const item of [reject,rejectToo]){
+  const result=await row(item);
+  assert.equal(result.status,'REJECTED');
+  assert.equal(result.reviewed_by,env.ADMIN_USERNAME);
+  assert.equal(result.published_experience_id,null);
+ }
+});
+
 test('bulk category and price editing is atomic, revision checked and preserves unrelated fields',async()=>{
  const one=await submit(),two=await submit();
  const first=await request('/admin/api/submissions/bulk-edit',{entries:[{id:one.id,revision:0},{id:two.id,revision:0}],event:{priceAmount:'0',categoryIds:[]}},true);

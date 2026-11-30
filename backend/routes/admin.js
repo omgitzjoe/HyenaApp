@@ -22,6 +22,9 @@ const approval=z.strictObject({businessId:z.uuid().optional(),latitude:z.number(
     .refine(x=>(x.latitude===undefined)===(x.longitude===undefined),{message:'Provide both latitude and longitude.'});
 const rejection=z.strictObject({note:z.string().trim().max(2000).optional(),revision:z.number().int().min(0).optional()});
 const editing=approval.safeExtend({revision:z.number().int().min(0)});
+const bulkEntries = z.array(z.strictObject({ id: z.uuid(), revision: z.number().int().min(0) }))
+    .min(1).max(50).refine(entries => new Set(entries.map(entry => entry.id)).size === entries.length);
+const bulkReviewInput = z.strictObject({ entries: bulkEntries, action: z.enum(['approve', 'reject']) });
 function createAdminRouter({pool,env=process.env,logger=console,clock=()=>new Date(),loginLimiter=requestLimit(5,15*60*1000),importFetcher=fetch,venueLookup=createVenueLookup({pool}),eventImports=createEventImports({pool,clock,fetcher:importFetcher,venueLookup})}){
     const router=express.Router();
     function fromFeed(row) {
@@ -152,8 +155,26 @@ function createAdminRouter({pool,env=process.env,logger=console,clock=()=>new Da
         try {const result=await pool.query("UPDATE event_reports SET status='RESOLVED',reviewed_at=CURRENT_TIMESTAMP,reviewed_by=$2 WHERE id=$1 AND status='OPEN' RETURNING id",[req.params.id,req.admin.username]);if(!result.rows.length)return res.status(404).json({error:{message:'Report is already resolved or unavailable.'}});res.json({status:'RESOLVED'});}
         catch(error){logger.error('Report resolution failed:',error.message);res.status(500).json({error:{message:'Unable to resolve report.'}});}
     });
+    router.post('/api/submissions/bulk-review', async (req, res) => {
+        const parsed = bulkReviewInput.safeParse(req.body);
+        if (!parsed.success) return res.status(400).json({ error: { message: 'Select up to 50 distinct Pending listings.' } });
+        const decision = parsed.data.action === 'approve' ? 'APPROVED' : 'REJECTED';
+        const reviewedAt = clock();
+        const results = [];
+        for (const { id, revision } of parsed.data.entries) {
+            try {
+                const item = await reviewSubmission(pool, id, decision, req.admin.username, { revision, pendingOnly: true }, reviewedAt);
+                results.push({ id, status: item.status });
+            } catch (error) {
+                if (!(error instanceof ReviewError)) logger.error('Bulk submission review failed:', id, error.message);
+                results.push({ id, status: 'FAILED', message: error instanceof ReviewError
+                    ? error.message : 'Unable to review this event. Refresh before retrying.' });
+            }
+        }
+        res.json({ results });
+    });
     router.post('/api/submissions/bulk-edit',async(req,res)=>{
-        const schema=z.strictObject({entries:z.array(z.strictObject({id:z.uuid(),revision:z.number().int().min(0)})).min(1).max(50).refine(values=>new Set(values.map(v=>v.id)).size===values.length),event:z.strictObject({
+        const schema=z.strictObject({entries:bulkEntries,event:z.strictObject({
             categoryIds:z.array(z.uuid()).max(20).refine(ids=>new Set(ids).size===ids.length).optional(),
             priceAmount:z.string().regex(/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/).nullable().optional()
         }).refine(value=>Object.keys(value).length>0)});
