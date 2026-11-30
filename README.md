@@ -55,8 +55,14 @@ filters, and hides past/withdrawn listings unless the archive checkbox is enable
 All dates, historical date searches, and event detail endpoints exclude ended events. Ended
 records remain stored for feed identity and review history. Saved snapshots are reconciled with the server before unavailable events are removed. Offline failures preserve local saves and reminder preferences.
 
-Feed preview shows only newly discovered IDs. Internal sync still revisits eligible Pending
-entries. Publication checks normalized event titles, occurrence start and venue identity;
+**Calendar feeds → Check feeds** loads newly discovered IDs without importing them. Select
+individual preview rows to approve or reject them in batches of up to 50. Each event
+is processed independently, with skipped or unsuccessful items reported by name. The
+scheduled sync still imports eligible events and revisits Pending entries. Original source
+tags map to the five assignable categories. No match means no stored tag; those listings
+appear under the Other discovery filter. A clear time in the source description can fill
+in a missing start; competing times or incidental doors/registration details are not used.
+Publication checks normalized event titles, occurrence start and venue identity;
 clear automatic duplicates are rejected with a link to the canonical event. Different start
 times and venues remain separate. Migration 008 also withdraws existing exact duplicates at
 the same venue and start, preserving their records and blacklist identities.

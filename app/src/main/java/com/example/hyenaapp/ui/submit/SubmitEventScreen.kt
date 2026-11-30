@@ -132,7 +132,7 @@ fun SubmitEventScreen(nearby: NearbyLocation? = null, radiusMiles: Int = 10, onD
     LaunchedEffect(reload) {
         loading = true
         referenceError = null
-        try { categories = ApiClient.api.getCategories().items } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { referenceError = "Couldn't load categories. Check your connection and retry." } finally { loading = false }
+        try { categories = ApiClient.api.getCategories().items.filterNot { it.slug == "other" } } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { referenceError = "Couldn't load categories. Check your connection and retry." } finally { loading = false }
     }
     LaunchedEffect(nearby, radiusMiles, venueQuery, searchAllVenues, reload) {
         if (nearby == null && !searchAllVenues) { businesses = emptyList(); venueLoading = false; venueError = "Enable location or turn on Search all venues."; return@LaunchedEffect }
@@ -229,7 +229,7 @@ fun SubmitEventScreen(nearby: NearbyLocation? = null, radiusMiles: Int = 10, onD
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     categories.forEach { category -> FilterChip(selected = category.id in categoryIds, onClick = { categoryIds = ArrayList(if (category.id in categoryIds) categoryIds - category.id else categoryIds + category.id); edited() }, enabled = !submitting, label = { Text(category.name) }) }
                 }
-                if (!loading && categories.isEmpty()) Text("No category selected: Other.")
+                if (categoryIds.isEmpty()) Text("No category selected. This event will appear under Other.")
             }
             item { FormSection("The venue", "Choose a venue or locate a new one by its address.") }
             item {

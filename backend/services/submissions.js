@@ -2,34 +2,41 @@ const { venueTimeZone } = require('./venueLocation');
 const { randomUUID } = require('node:crypto');
 const { publishExperience, ReviewError } = require('./publishExperience');
 const { ensureUnexpired, parseSubmission } = require('../validation/submission');
-async function validateReferences(db,payload) {
+const { assignableCategories, oldOtherId } = require('./eventCategories');
+async function validateVenue(db,payload) {
     if(payload.venue.businessId) {
         const b=await db.query(`SELECT b.id FROM businesses b WHERE b.id=$1 AND b.is_active`,[payload.venue.businessId]);
         if(!b.rows.length) throw new ReviewError(400,'INVALID_BUSINESS','Choose an active venue.');
     }
-    const c=await db.query('SELECT id FROM categories WHERE id=ANY($1::uuid[])',[payload.event.categoryIds]);
-    if(c.rows.length!==payload.event.categoryIds.length) throw new ReviewError(400,'INVALID_CATEGORIES','Choose existing categories.');
 }
 async function existingReceipt(pool,key,payload) {
-    const result=await pool.query(`SELECT id,status,created_at AS "createdAt",(COALESCE(request_payload,payload) #- '{event,schedule,timeZone}')=($2::jsonb #- '{event,schedule,timeZone}') AS matches
-        FROM event_submissions WHERE client_request_id=$1`,[key,JSON.stringify(payload)]);
+    const result=await pool.query(`
+        WITH existing AS (
+            SELECT id,status,created_at,COALESCE(request_payload,payload) AS original
+            FROM event_submissions WHERE client_request_id=$1
+        ), ignored AS (
+            SELECT ARRAY(SELECT id::text FROM categories WHERE slug='other' UNION SELECT $3::text) AS ids
+        )
+        SELECT id,status,created_at AS "createdAt",
+            jsonb_set(original, '{event,categoryIds}', COALESCE(original#>'{event,categoryIds}', '[]'::jsonb)-ids)
+                #- '{event,schedule,timeZone}'
+            = jsonb_set($2::jsonb, '{event,categoryIds}', COALESCE($2::jsonb#>'{event,categoryIds}', '[]'::jsonb)-ids)
+                #- '{event,schedule,timeZone}' AS matches
+        FROM existing CROSS JOIN ignored`,[key,JSON.stringify(payload),oldOtherId]);
     if(!result.rows.length) return null;
     const {matches,...item}=result.rows[0];
     if(!matches) throw new ReviewError(409,'REQUEST_REUSED','This request ID was already used for different event details.');
     return {item,created:false};
 }
 async function submitEvent(pool,data,now,{sourceKind='USER'}={}) {
-    if (data.payload.event.categoryIds.includes('e9d8a249-4259-4b2f-93dc-d75876f293da')) {
-        const category=await pool.query("SELECT id FROM categories WHERE slug='other' OR lower(name)='other' ORDER BY slug LIMIT 1");
-        if (category.rows.length) data.payload.event.categoryIds=[...new Set(data.payload.event.categoryIds.map(id=>id==='e9d8a249-4259-4b2f-93dc-d75876f293da'?category.rows[0].id:id))];
-    }
     const location = data.payload.venue.proposal || (await pool.query("SELECT latitude,longitude FROM businesses WHERE id=$1",[data.payload.venue.businessId])).rows[0];
     const normalized = {...data.payload.event, schedule: {...data.payload.event.schedule, timeZone: data.payload.event.schedule.timeZone || venueTimeZone(location)}};
     data.payload = {...data.payload, event: normalized};
     const previous=await existingReceipt(pool,data.clientRequestId,data.payload);
     if(previous) return previous;
+    normalized.categoryIds = await assignableCategories(pool, normalized.categoryIds);
     ensureUnexpired(normalized,now);
-    await validateReferences(pool,data.payload);
+    await validateVenue(pool,data.payload);
     const result=await pool.query(`INSERT INTO event_submissions(id,client_request_id,payload,request_payload,source_kind) VALUES ($1,$2,$3::jsonb,$3::jsonb,$4)
         ON CONFLICT(client_request_id) DO NOTHING RETURNING id,status,created_at AS "createdAt"`,[randomUUID(),data.clientRequestId,JSON.stringify(data.payload),sourceKind]);
     return result.rows.length?{item:result.rows[0],created:true}:existingReceipt(pool,data.clientRequestId,data.payload);
@@ -134,8 +141,9 @@ async function reviewSubmission(pool,id,action,username,options={},now=new Date(
             }
             const event={...row.payload.event,schedule:{...row.payload.event.schedule,timeZone:row.payload.event.schedule.timeZone || venueTimeZone(location)}};
             if(!editing)ensureUnexpired(event,now);
+            event.categoryIds=await assignableCategories(client,event.categoryIds,true);
             row.payload={venue:{businessId},event};
-            await validateReferences(client,row.payload);
+            if(editing && row.status==='PENDING')await validateVenue(client,row.payload);
             if(!editing || row.status==='APPROVED') {
                 const published=await publishExperience(client,{...event,businessId},editing?experienceId:null);
                 if(published.duplicate) {

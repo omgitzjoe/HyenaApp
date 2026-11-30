@@ -89,7 +89,7 @@ function createAdminRouter({pool,env=process.env,logger=console,clock=()=>new Da
     });
     const imports = eventImports;
     router.get('/api/event-imports', async (req, res) => {
-        try { res.json({ feeds: await imports.preview() }); }
+        try { res.json({ feeds: await imports.preview({ refresh: req.query.refresh === 'true' }) }); }
         catch (error) {
             logger.error('Event import preview failed:', error.message);
             res.status(500).json({ error: { message: 'Unable to preview event feeds.' } });
@@ -100,6 +100,20 @@ function createAdminRouter({pool,env=process.env,logger=console,clock=()=>new Da
         catch (error) {
             logger.error('Event feed sync failed:', error.message);
             res.status(502).json({ error: { message: 'Unable to check feeds right now.' } });
+        }
+    });
+    router.post('/api/event-imports/bulk', async (req, res) => {
+        const input = z.strictObject({
+            action: z.enum(['approve', 'reject']),
+            entries: z.array(z.strictObject({ source: z.enum(Object.keys(sources)), id: z.uuid() }))
+                .min(1).max(50).refine(entries => new Set(entries.map(entry => entry.id)).size === entries.length)
+        }).safeParse(req.body);
+        if (!input.success) return res.status(400).json({ error: { message: 'Select 1 to 50 distinct feed events.' } });
+        try {
+            res.json({ results: await imports.bulkReview(input.data.action, input.data.entries, req.admin.username, logger) });
+        } catch (error) {
+            logger.error('Bulk feed review failed:', error.message);
+            res.status(502).json({ error: { message: 'Unable to review the selected feed events. Refresh before retrying.' } });
         }
     });
     router.post('/api/event-imports/dismiss', async (req, res) => {
@@ -116,17 +130,12 @@ function createAdminRouter({pool,env=process.env,logger=console,clock=()=>new Da
     });
     router.post('/api/event-imports', async (req, res) => {
         const parsed = z.strictObject({
-            source: z.enum(Object.keys(sources)), id: z.uuid(), categoryId: z.uuid().optional(),
+            source: z.enum(Object.keys(sources)), id: z.uuid(), categoryId: z.uuid().nullable().optional(),
             venue: z.record(z.string(), z.unknown())
         }).safeParse(req.body);
-        if (!parsed.success) return res.status(400).json({ error: { message: 'Choose a feed event, category, and venue.' } });
+        if (!parsed.success) return res.status(400).json({ error: { message: 'Choose a feed event and a venue.' } });
         try {
-            const input=parsed.data;
-            if (!input.categoryId) {
-                const category=await pool.query("SELECT id FROM categories WHERE slug='other' OR lower(name)='other' ORDER BY slug LIMIT 1");
-                input.categoryId=category.rows[0]?.id;
-            }
-            const result = await imports.queue(input);
+            const result = await imports.queue(parsed.data);
             res.status(result.created ? 201 : 200).json(result);
         } catch (error) {
             if (error instanceof ReviewError) return res.status(error.status).json({ error: { code: error.code, message: error.message } });
