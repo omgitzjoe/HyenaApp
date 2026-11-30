@@ -15,7 +15,7 @@ async function api(path,options={}){
     }
     return data;
 }
-function showLogin(){feedChanges=[];feedChangeErrors.clear();$('feed-changes').replaceChildren();$('feed-changes-status').textContent='';setFeedChangesBusy(false);bulkSelection.clear();authGeneration++;csrf='';rows=[];selectedId=null;$('review-view').hidden=true;$('account').hidden=true;$('login-view').hidden=false;$('queue').replaceChildren();$('detail').replaceChildren();$('imports').replaceChildren();}
+function showLogin(){feedChanges=[];feedChangeErrors.clear();$('feed-changes').replaceChildren();$('feed-changes-status').textContent='';setFeedChangesBusy(false);bulkSelection.clear();authGeneration++;csrf='';rows=[];selectedId=null;$('review-view').hidden=true;$('account').hidden=true;$('login-view').hidden=false;$('queue').replaceChildren();$('detail').replaceChildren();$('imports-status').textContent='';}
 function showReview(session){authGeneration++;csrf=session.csrfToken;$('username').textContent=session.username;$('account').hidden=false;$('login-view').hidden=true;$('review-view').hidden=false;}
 async function referenceData(){
     try{const categories=await api('/api/v1/categories');categoryNames=new Map(categories.items.map(x=>[x.id,x.name]));}
@@ -112,7 +112,7 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
     const actions=element('div',undefined,'review-actions');actions.append(element('h3',row.status==='APPROVED'?'Edit published listing':'Edit submission'));
     const eventFields=element('fieldset');
     eventFields.append(element('legend','Event details'));
-    const eventTitle=importField(eventFields,'Title',event.title);
+    const eventTitle=editorField(eventFields,'Title',event.title);
     const descriptionLabel=element('label','Description (optional)');
     const description=element('textarea');description.value=event.description || '';description.maxLength=10000;descriptionLabel.append(description);eventFields.append(descriptionLabel);
     const repeatsLabel=element('label','Repeat');
@@ -123,8 +123,8 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
     repeat.value=s.kind==='WEEKLY'?'WEEKLY':'ONCE';
     let mode=repeat.value;
     repeatsLabel.append(repeat);eventFields.append(repeatsLabel);
-    const eventDate=importField(eventFields,'Start date',s.startDate || '','date');
-    const eventEndDate=importField(eventFields,'End date',s.endDate || '','date');
+    const eventDate=editorField(eventFields,'Start date',s.startDate || '','date');
+    const eventEndDate=editorField(eventFields,'End date',s.endDate || '','date');
     const repeatDays=element('fieldset',undefined,'category-options');
     repeatDays.append(element('legend','Repeat on'));
     const dayInputs=weekdayNames.map((name,index)=>{
@@ -150,8 +150,8 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
         showRepeatMode();showTimeMode();
     });
     showRepeatMode();
-    const eventStart=importField(eventFields,'Start time',s.startTime?.slice(0,5) || '','time');
-    const eventEnd=importField(eventFields,'End time',s.endTime?.slice(0,5) || '','time');
+    const eventStart=editorField(eventFields,'Start time',s.startTime?.slice(0,5) || '','time');
+    const eventEnd=editorField(eventFields,'End time',s.endTime?.slice(0,5) || '','time');
     const allDayLabel=element('label','All day');
     const allDay=element('input');
     allDay.type='checkbox';
@@ -170,9 +170,9 @@ detail.append(element('p','Reviewed by '+row.reviewedBy+' · '+new Date(row.revi
     }
     allDay.addEventListener('change',showTimeMode);
     showTimeMode();
-    const price=importField(eventFields,'Price in USD (optional; 0 = Free)',event.priceAmount ?? '','number');
+    const price=editorField(eventFields,'Price in USD (optional; 0 = Free)',event.priceAmount ?? '','number');
     price.min='0';price.step='0.01';
-    const website=importField(eventFields,'Event website (optional)',event.sourceUrl || '','url');
+    const website=editorField(eventFields,'Event website (optional)',event.sourceUrl || '','url');
     const categories=element('fieldset',undefined,'category-options');categories.append(element('legend','Categories (optional)'));
     const categoryInputs=[];
     for(const [categoryId,name] of categoryNames){
@@ -318,7 +318,7 @@ function sourceLink(url) {
     } catch { return null; }
 }
 
-function importField(form, labelText, value = '', type = 'text') {
+function editorField(form, labelText, value = '', type = 'text') {
     const label = element('label', labelText);
     const input = element('input');
     input.type = type;
@@ -329,116 +329,34 @@ function importField(form, labelText, value = '', type = 'text') {
     return input;
 }
 
-function renderImport(feed, item) {
-    const card = element('details', undefined, 'queue-item');
-    card.append(element('summary', item.title));
-    const schedule = item.schedule;
-    if (schedule) {
-        const time = schedule.allDay ? 'All day' : (schedule.startTime?.slice(0,5) || 'Time needed') + (schedule.endTime?'–'+schedule.endTime.slice(0,5):'') + ' Mountain time';
-        card.append(element('p', schedule.startDate + ' · ' + time));
-    }
-    card.append(element('p', item.venue || 'Venue missing from feed'));
-    const link = sourceLink(item.url);
-    if (link) card.append(link);
-    if (item.issue) card.append(element('p', item.issue));
-    if (item.queuedStatus) card.append(element('p', 'Already imported · ' + item.queuedStatus));
-    if (item.queuedStatus !== 'APPROVED') {
-        const dismiss = element('button', 'Dismiss from feed', 'danger');
-        dismiss.type = 'button';
-        dismiss.addEventListener('click', async () => {
-            dismiss.disabled = true;
-            try {
-                await api('/admin/api/event-imports/dismiss', { method: 'POST', body: JSON.stringify({
-                    source: feed.source, id: item.id
-                }) });
-                card.remove();
-                notice('Event dismissed. Future feed checks will skip it.', true);
-                await loadQueue();
-            } catch (error) { notice(error.message); dismiss.disabled = false; }
-        });
-        card.append(dismiss);
-    }
-    if (item.issue || item.queuedStatus) return card;
-
-    const form = element('form');
-    const category = element('select');
-    category.required = false;
-    category.append(new Option('Other (default)', ''));
-    for (const [id, name] of categoryNames) category.append(new Option(name, id));
-    const categoryLabel = element('label', 'Category');
-    categoryLabel.append(category);
-    form.append(categoryLabel);
-
-    const editor=venueEditor(form, {
-        name:item.venueName || '', address:item.address || item.venue, city:item.city,state:'ID',
-        latitude:item.latitude,longitude:item.longitude
-    });
-    const queue = element('button', 'Add to Pending', 'primary');
-    form.append(element('p', 'Imported price starts as Unknown.'), queue);
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-        let choice;
-        try { choice=editor.read(); }
-        catch(error) { notice(error.message); return; }
-        queue.disabled = true;
-        try {
-            await api('/admin/api/event-imports', { method: 'POST', body: JSON.stringify({
-                source: feed.source, id: item.id, categoryId: category.value || undefined, venue: choice
-            }) });
-            card.remove();
-            notice('Imported event is ready for review.', true);
-            if (status === 'PENDING') await loadQueue();
-        } catch (error) { notice(error.message); queue.disabled = false; }
-    });
-    card.append(form);
-    return card;
-}
-
-async function previewImports() {
-    const generation = authGeneration;
-    const button = $('imports-preview');
-    button.disabled = true;
-    $('imports').replaceChildren(element('p', 'Checking the event feeds…'));
-    try {
-        const { feeds } = await api('/admin/api/event-imports');
-        if (generation !== authGeneration) return;
-        $('imports').replaceChildren();
-        for (const feed of feeds) {
-            const section = element('section');
-            section.append(element('h3', feed.name));
-            if (feed.note) section.append(element('p', feed.note));
-            section.append(element('p', feed.error || (feed.records
-                ? feed.records + ' events received · ' + feed.items.length + ' new in preview · ' +
-                    (feed.records - feed.items.length) + ' already imported or filtered'
-                : 'The source returned no events.')));
-            feed.items.forEach(item => section.append(renderImport(feed, item)));
-            $('imports').append(section);
-        }
-    } catch (error) {
-        if (generation === authGeneration) $('imports').replaceChildren(element('p', error.message));
-    } finally { button.disabled = false; }
-}
-$('imports-preview').addEventListener('click', previewImports);
 $('imports-sync').addEventListener('click', async () => {
+    const generation = authGeneration;
     const button = $('imports-sync');
+    const resultText = $('imports-status');
     button.disabled = true;
+    resultText.textContent = 'Checking the calendar feeds…';
     try {
-        const result = await api('/admin/api/event-imports/sync', { method: 'POST', body: '{}' });
-        const detail = result.needsReview ? ' ' + result.needsReview + ' need their details reviewed.' : '';
-        const unavailable = result.unavailable ? ' ' + result.unavailable + ' feed(s) unavailable.' : '';
-        notice((result.accepted || 0) + ' feed event(s) accepted. ' + result.queued + ' added to Pending.' + (result.duplicates?' '+result.duplicates+' duplicate(s) skipped.':'') + detail + unavailable, true);
+        const { accepted, queued, needsReview, duplicates, unavailable } =
+            await api('/admin/api/event-imports/sync', { method: 'POST', body: '{}' });
+        if (generation !== authGeneration) return;
+        resultText.textContent = [
+            accepted + ' accepted.',
+            queued + ' added to Pending.',
+            needsReview ? needsReview + ' need review.' : '',
+            duplicates ? duplicates + ' duplicate(s) skipped.' : '',
+            unavailable ? unavailable + ' feed(s) unavailable.' : ''
+        ].filter(Boolean).join(' ');
         await loadQueue();
-        await previewImports();
-        await loadFeedChanges();
-    } catch (error) { notice(error.message); }
-    finally { button.disabled = false; }
+        if (generation === authGeneration) await loadFeedChanges();
+    } catch (error) {
+        if (generation === authGeneration) resultText.textContent = error.message;
+    } finally { button.disabled = false; }
 });
-
 
 function venueEditor(parent, initial = {}, proposedVenue = false) {
     const fieldset=element('fieldset');
     fieldset.append(element('legend','Venue'));
-    const query=importField(fieldset,'Search a venue or address');
+    const query=editorField(fieldset,'Search a venue or address');
     const results=element('div');
     results.setAttribute('aria-live','polite');
     fieldset.append(results);
@@ -447,13 +365,13 @@ function venueEditor(parent, initial = {}, proposedVenue = false) {
     credit.target='_blank';
     credit.rel='noopener noreferrer';
     fieldset.append(credit);
-    const name=importField(fieldset,'Venue name (optional)',initial.name || '');
+    const name=editorField(fieldset,'Venue name (optional)',initial.name || '');
     name.maxLength=200;
-    const address=importField(fieldset,'Address',initial.address || '');
+    const address=editorField(fieldset,'Address',initial.address || '');
     address.maxLength=300;
-    const city=importField(fieldset,'City',initial.city || '');
+    const city=editorField(fieldset,'City',initial.city || '');
     city.maxLength=100;
-    const state=importField(fieldset,'State',initial.state || 'ID');
+    const state=editorField(fieldset,'State',initial.state || 'ID');
     state.maxLength=100;
     const toggleLabel=element('label','Enter latitude and longitude manually');
     const toggle=element('input');
@@ -462,8 +380,8 @@ function venueEditor(parent, initial = {}, proposedVenue = false) {
     fieldset.append(toggleLabel);
     const coordinates=element('div',undefined,'coordinates');
     coordinates.hidden=true;
-    const latitude=importField(coordinates,'Latitude',initial.latitude ?? '','number');
-    const longitude=importField(coordinates,'Longitude',initial.longitude ?? '','number');
+    const latitude=editorField(coordinates,'Latitude',initial.latitude ?? '','number');
+    const longitude=editorField(coordinates,'Longitude',initial.longitude ?? '','number');
     latitude.min='-90';latitude.max='90';latitude.step='any';
     longitude.min='-180';longitude.max='180';longitude.step='any';
     fieldset.append(coordinates);

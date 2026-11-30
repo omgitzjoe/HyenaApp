@@ -55,8 +55,8 @@ filters, and hides past/withdrawn listings unless the archive checkbox is enable
 All dates, historical date searches, and event detail endpoints exclude ended events. Ended
 records remain stored for feed identity and review history. Saved snapshots are reconciled with the server before unavailable events are removed. Offline failures preserve local saves and reminder preferences.
 
-Feed preview shows only newly discovered IDs. Internal sync still revisits eligible Pending
-entries. Publication checks normalized event titles, occurrence start and venue identity;
+Use **Calendar imports → Check all calendar feeds** to run the same import as the hourly
+job and see the result. Sync revisits eligible Pending entries. Publication checks normalized event titles, occurrence start and venue identity;
 clear automatic duplicates are rejected with a link to the canonical event. Different start
 times and venues remain separate. Migration 008 also withdraws existing exact duplicates at
 the same venue and start, preserving their records and blacklist identities.
@@ -76,7 +76,7 @@ updates cannot be guaranteed offline or while Android delays background work.
 
 Migration 009 stores feed baselines separately from admin edits and records durable source
 change alerts. Source cancellations, reschedules and venue/title changes appear in Feed
-updates, never in the new-event preview. Applying a source update preserves price/category
+updates. Applying a source update preserves price/category
 overrides; cancellation withdraws the published event and retains the rejected feed ID.
 Dismissal keeps the admin version and acknowledges that source revision. Repeated unchanged
 alerts are deduplicated, superseded alerts close, and stale actions are rejected.

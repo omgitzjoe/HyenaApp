@@ -22,13 +22,10 @@
 <details id="feed-changes-panel" class="queue-panel admin-tools"><summary>Feed updates <span id="feed-change-count">0</span></summary><p>Review cancellations, schedule changes, and venue changes to imported events.</p><div class="button-row"><button id="feed-changes-refresh" type="button">Refresh updates</button><button id="feed-changes-apply-all" type="button" class="primary" disabled>Apply all updates</button></div><p id="feed-changes-status" role="status"></p><div id="feed-changes"></div></details>
 <div class="workspace"><aside class="queue-panel"><div class="queue-heading"><h2 id="queue-heading">Pending submissions</h2><span id="queue-count"></span></div><div id="queue" aria-live="polite"></div><button id="more" hidden>Load more</button></aside><article class="detail-panel" id="detail"><div class="empty-state"><span class="empty-mark">↗</span><h2>Pick a submission</h2><p>The event, venue, and schedule will appear here.</p></div></article></div>
 <div class="secondary-tools"><details class="queue-panel admin-tools"><summary>Community corrections</summary><p>Investigate and correct event details through the curator tools before resolving. Reports never change listings automatically.</p><button id="reports-refresh">Refresh reports</button><div id="reports"></div></details>
-<details class="queue-panel admin-tools"><summary>Discover new feed events</summary>
-<p>Qualified feed events within 100 miles are accepted automatically. Entries needing location or schedule review appear in Pending. Only newly discovered events appear here. Imported entries are managed in the listings above.</p>
-<div class="button-row">
+<details class="queue-panel admin-tools"><summary>Calendar imports</summary>
+<p>Qualified feed events within 100 miles are approved automatically. Review incomplete entries in Pending and changes to existing listings in Feed updates.</p>
 <button id="imports-sync" type="button" class="primary">Check all calendar feeds</button>
-<button id="imports-preview" type="button">Preview feeds</button>
-</div>
-<div id="imports" aria-live="polite"></div>
+<p id="imports-status" role="status"></p>
 </details>
 </div>
 </section>

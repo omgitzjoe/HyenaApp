@@ -9,7 +9,7 @@ const {scheduleBounds}=require('../validation/submission');
 const {venueTimeZone}=require('../services/venueLocation');
 const {createVenueLookup}=require('../services/venueLookup');
 const {requestLimit}=require('../middleware/requestLimits');
-const {createEventImports,sources}=require('../services/eventImports');
+const {createEventImports}=require('../services/eventImports');
 const cookieName='hyena_admin';
 function sessionToken(req){const value=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='));const token=value?.slice(cookieName.length+1);return /^[a-f0-9]{64}$/.test(token||'')?token:null;}
 function sameOrigin(req,res,next){
@@ -87,51 +87,11 @@ function createAdminRouter({pool,env=process.env,logger=console,clock=()=>new Da
             res.status(error instanceof ReviewError ? error.status : 503).json({error:{message:error instanceof ReviewError ? error.message : 'Venue search is temporarily unavailable.'}});
         }
     });
-    const imports = eventImports;
-    router.get('/api/event-imports', async (req, res) => {
-        try { res.json({ feeds: await imports.preview() }); }
-        catch (error) {
-            logger.error('Event import preview failed:', error.message);
-            res.status(500).json({ error: { message: 'Unable to preview event feeds.' } });
-        }
-    });
     router.post('/api/event-imports/sync', async (req, res) => {
-        try { res.json(await imports.sync({ refresh: true })); }
+        try { res.json(await eventImports.sync()); }
         catch (error) {
             logger.error('Event feed sync failed:', error.message);
             res.status(502).json({ error: { message: 'Unable to check feeds right now.' } });
-        }
-    });
-    router.post('/api/event-imports/dismiss', async (req, res) => {
-        const parsed = z.strictObject({ source: z.enum(Object.keys(sources)), id: z.uuid() }).safeParse(req.body);
-        if (!parsed.success) return res.status(400).json({ error: { message: 'Choose a feed event to dismiss.' } });
-        try {
-            await imports.dismiss(parsed.data, req.admin.username);
-            res.json({ status: 'REJECTED' });
-        } catch (error) {
-            if (error instanceof ReviewError) return res.status(error.status).json({ error: { message: error.message } });
-            logger.error('Event import dismissal failed:', error.message);
-            res.status(502).json({ error: { message: 'Unable to dismiss this feed event.' } });
-        }
-    });
-    router.post('/api/event-imports', async (req, res) => {
-        const parsed = z.strictObject({
-            source: z.enum(Object.keys(sources)), id: z.uuid(), categoryId: z.uuid().optional(),
-            venue: z.record(z.string(), z.unknown())
-        }).safeParse(req.body);
-        if (!parsed.success) return res.status(400).json({ error: { message: 'Choose a feed event, category, and venue.' } });
-        try {
-            const input=parsed.data;
-            if (!input.categoryId) {
-                const category=await pool.query("SELECT id FROM categories WHERE slug='other' OR lower(name)='other' ORDER BY slug LIMIT 1");
-                input.categoryId=category.rows[0]?.id;
-            }
-            const result = await imports.queue(input);
-            res.status(result.created ? 201 : 200).json(result);
-        } catch (error) {
-            if (error instanceof ReviewError) return res.status(error.status).json({ error: { code: error.code, message: error.message } });
-            logger.error('Event import failed:', error.message);
-            res.status(502).json({ error: { message: 'Unable to queue this feed event. Reload the preview and retry.' } });
         }
     });
     router.get('/api/reports',async(req,res)=>{

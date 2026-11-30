@@ -16,7 +16,7 @@ The search area uses a 100-mile straight-line radius from central Idaho Falls, m
 | Idaho State University | https://www.isu.edu/calendar/ | Trumba iCalendar containing individual occurrences. Out-of-area campus locations excluded when identified. |
 | Madison Library District | https://www.madisonlib.org/main-calendar/ | Public HTML calendar microdata. Stable occurrence keys avoid duplicate month cells. |
 
-Structured APIs fetch at most three pages, 150 records. The preview explains when this cap applies. Feed downloads have a size limit and timeout, fail independently, and are cached briefly. One-time events with compatible schedules are eligible. Multi-day blocks and unsupported recurring series require manual review. Prices remain unknown unless provided through the existing submission workflow. New feeds generally lack coordinates and will first need a venue match.
+Structured APIs fetch at most three pages, 150 records. Feed downloads have a size limit and timeout and fail independently. Simultaneous sync requests share one run. One-time events with compatible schedules are eligible. Multi-day blocks and unsupported recurring series require manual review. Prices remain unknown unless provided through the existing submission workflow. New feeds generally lack coordinates and will first need a venue match.
 
 ## Other calendars investigated
 

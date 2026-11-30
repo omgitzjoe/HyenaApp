@@ -12,6 +12,7 @@ const {createAdminRouter}=require('../routes/admin');
 const {hashPassword,verifyPassword}=require('../services/adminPasswords');
 const {parseSubmission}=require('../validation/submission');
 const {reviewSubmission}=require('../services/submissions');
+const {ReviewError}=require('../services/publishExperience');
 const {requestLimit}=require('../middleware/requestLimits');
 let db,pool,server,base,env,session,curatorKey;
 const ids={};const now=()=>new Date();const quiet={error(){},warn(){}};
@@ -64,14 +65,24 @@ before(async()=>{
   }, ...['Christmas Day', 'Christmas Concert', 'Winter craft fair'].map((title, index) => ({
    id:53+index, title, venue:'100 Main St, Rexburg, ID', latitude:43.8231, longitude:-111.7924,
    start_at:start.toISOString(), end_at:new Date(start.getTime()+3600000).toISOString()
-  }))]});
+  })), {
+   id:56, title:'Winter craft fair without a confirmed time', venue:'Open Studio'
+  }, {
+   id:57, title:'History talk with an unresolved venue', venue:'Unresolved event location',
+   start_at:start.toISOString(), end_at:new Date(start.getTime()+3600000).toISOString()
+  }]});
  };
  const venueLookup={
   search:async()=>[{name:'Open Studio',address:'1 Test St',city:'Rexburg',latitude:43.8231,longitude:-111.7924,label:'Open Studio, 1 Test St, Rexburg'}],
   resolve:async input => input.address==='1 Test St' ? {...input,latitude:43.8231,longitude:-111.7924} : null,
-  venue:async venue => venue.proposal && venue.proposal.latitude == null ? {
-   proposal:{...venue.proposal,latitude:43.8231,longitude:-111.7924}
-  } : venue
+  async venue(venue) {
+   if (venue.proposal?.name === 'Unresolved event location') {
+    throw new ReviewError(400, 'VENUE_AMBIGUOUS', 'Choose another location.');
+   }
+   return venue.proposal && venue.proposal.latitude == null ? {
+    proposal:{...venue.proposal,latitude:43.8231,longitude:-111.7924}
+   } : venue;
+  }
  };
  app.use('/admin',createAdminRouter({pool,env,logger:quiet,loginLimiter:skip,importFetcher,venueLookup}));
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});base='http://127.0.0.1:'+server.address().port;
@@ -307,63 +318,65 @@ test('community corrections validate input and require authenticated CSRF-protec
  assert.equal((await request('/limited-reports',{experienceId:id,reason:'OTHER'})).status,429);
 });
 
-test('admin feed preview is read-only and selected events are queued once with source and unknown price', async () => {
+test('admin feed sync replaces preview and finds new, approved, and incomplete listings without duplicates', async () => {
  const route = '/admin/api/event-imports';
- assert.equal((await request(route)).status, 401);
- const preview = await request(route, undefined, true);
- assert.equal(preview.status, 200);
- const [parks, rexburg] = preview.body.feeds;
- assert.equal(parks.records, 0);
- const candidate = rexburg.items.find(item => item.title === 'Community lantern walk');
- assert.equal(candidate.issue, null);
- assert.equal(rexburg.hidden, 2);
- assert.ok(!rexburg.items.some(item => ['Christmas Day','City Hall Closed'].includes(item.title)));
- assert.ok(rexburg.items.some(item => item.title === 'Christmas Concert'));
- const counts = async () => (await db.query('SELECT count(*)::int AS count FROM experiences')).rows[0].count;
- const publishedBefore = await counts();
- const body = {source:'rexburg', id:candidate.id, venue:{businessId:ids.business}, categoryId:ids.category};
- assert.equal((await request(route, body, true, {'X-CSRF-Token':'invalid'})).status, 403);
- const queued = await request(route, body, true);
- assert.equal(queued.status, 201, JSON.stringify(queued.body));
- const repeat = await request(route, body, true);
- assert.equal(repeat.status, 200);
- assert.equal(queued.body.item.id, repeat.body.item.id);
- assert.equal(await counts(), publishedBefore);
- const row = (await db.query('SELECT payload FROM event_submissions WHERE id=$1',[queued.body.item.id])).rows[0];
- assert.equal(row.payload.event.sourceUrl, 'https://www.rexburg.org/events?id=51');
- assert.equal(row.payload.event.priceAmount, null);
- const next = await request(route, undefined, true);
- assert.ok(!next.body.feeds[1].items.some(item => item.id === candidate.id));
-});
+ const dashboard = await fetch(base+'/admin/').then(r => r.text());
+ assert.match(dashboard,/id="imports-sync"/);
+ assert.match(dashboard,/id="imports-status"/);
+ assert.doesNotMatch(dashboard,/Preview feeds|imports-preview/i);
+ for (const [path, body] of [[route, undefined],[route,{}],[route+'/dismiss',{}]]) {
+  const response = await fetch(base+path, {
+   method: body ? 'POST' : 'GET',
+   headers:{Cookie:session.cookie,'X-CSRF-Token':session.csrf,'Content-Type':'application/json',Origin:base},
+   ...(body ? {body:JSON.stringify(body)} : {})
+  });
+  assert.equal(response.status,404);
+ }
+ assert.equal((await request(route+'/sync',{},false)).status,401);
+ assert.equal((await request(route+'/sync',{},true,{'X-CSRF-Token':'invalid'})).status,403);
+ const synced = await request(route+'/sync',{},true);
+ assert.equal(synced.status,200,JSON.stringify(synced.body));
+ assert.equal(synced.body.accepted,3);
+ assert.equal(synced.body.queued,2);
+ assert.equal(synced.body.needsReview,2);
+ assert.ok(synced.body.unavailable>0);
 
+ const listings = async (status, title = '') => (await request(
+  '/admin/api/submissions?origin=FEED&status='+status+'&q='+encodeURIComponent(title),undefined,true
+ )).body.items;
+ const lantern = (await listings('APPROVED','Community lantern walk'))[0];
+ assert.ok(lantern.experienceId);
+ assert.equal(lantern.payload.event.sourceUrl,'https://www.rexburg.org/events?id=51');
+ assert.equal(lantern.payload.event.priceAmount,null);
+ assert.equal((await request('/api/v1/experiences/'+lantern.experienceId)).status,200);
+ const pending = await listings('PENDING');
+ const fair = pending.find(row => row.payload.event.title==='Winter craft fair without a confirmed time');
+ const unresolved = pending.find(row => row.payload.event.title==='History talk with an unresolved venue');
+ assert.ok(fair);
+ assert.ok(unresolved);
+ assert.equal(unresolved.payload.venue.proposal.name,'Unresolved event location');
+ assert.ok(!(await listings('APPROVED')).some(row => ['Christmas Day','City Hall Closed'].includes(row.payload.event.title)));
 
-test('feed sync queues qualified events once and remembers dismissals before and after queueing', async () => {
- const route = '/admin/api/event-imports';
- await db.query("INSERT INTO categories(id,name,slug) VALUES ($1,'Community (Feed Test)','hyena-seed-community') ON CONFLICT (slug) DO NOTHING",[randomUUID()]);
- const initial = await request(route, undefined, true);
- const items = initial.body.feeds[1].items;
- const fair = items.find(item => item.title === 'Winter craft fair');
- const concert = items.find(item => item.title === 'Christmas Concert');
- const dismiss = id => request(route+'/dismiss', {source:'rexburg',id}, true);
- assert.equal((await dismiss(fair.id)).status, 200);
- assert.equal((await request(route+'/sync', {}, false)).status, 401);
- const synced = await request(route+'/sync', {}, true);
- assert.equal(synced.status, 200, JSON.stringify(synced.body));
- assert.equal(synced.body.accepted, 2);
- assert.equal((await request(route+'/sync', {}, true)).body.queued, 0);
- const status = async id => (await db.query('SELECT status,published_experience_id AS published FROM event_submissions WHERE client_request_id=$1',[id])).rows[0];
- assert.equal((await status(concert.id)).status,'APPROVED');
- assert.equal((await status(fair.id)).status, 'REJECTED');
- const concertRow=(await db.query('SELECT id FROM event_submissions WHERE client_request_id=$1',[concert.id])).rows[0];
- assert.equal((await request('/admin/api/submissions/'+concertRow.id+'/undo',{},true)).status,200);
+ const again = await request(route+'/sync',{},true);
+ assert.equal(again.body.accepted,0);
+ assert.equal(again.body.queued,0);
+ assert.equal((await listings('APPROVED','Community lantern walk')).length,1);
+ assert.equal((await listings('PENDING','History talk with an unresolved venue')).length,1);
+ const fixed = await request('/admin/api/submissions/'+unresolved.id+'/approve',{
+  revision:unresolved.revision,businessId:ids.business
+ },true);
+ assert.equal(fixed.status,200,JSON.stringify(fixed.body));
+
+ // Review the incomplete record from Pending rather than dismissing it in a separate feed preview.
+ const review = '/admin/api/submissions/'+fair.id;
+ assert.equal((await request(review+'/reject',{revision:fair.revision},true)).status,200);
+ assert.equal((await request(route+'/sync',{},true)).body.queued,0);
+ assert.equal((await listings('PENDING',fair.payload.event.title)).length,0);
+ assert.equal((await listings('REJECTED',fair.payload.event.title))[0].id,fair.id);
+ assert.equal((await request(review+'/undo',{},true)).status,200);
  assert.equal((await request(route+'/sync',{},true)).body.accepted,0);
- assert.equal((await dismiss(concert.id)).status, 200);
- assert.deepEqual(await status(concert.id), {status:'REJECTED',published:null});
- assert.equal((await request(route+'/sync', {}, true)).body.queued, 0);
- const visible = (await request(route, undefined, true)).body.feeds[1].items;
- assert.ok(!visible.some(item => [fair.id,concert.id].includes(item.id)));
+ assert.equal((await listings('PENDING',fair.payload.event.title))[0].id,fair.id);
 });
-
 
 test('undo approval withdraws the published event and allows reapproval without recreating its venue', async () => {
  const submitted = await submit();
@@ -382,20 +395,6 @@ test('undo approval withdraws the published event and allows reapproval without 
  assert.equal((await request(endpoint+'/undo', {}, true)).status,200);
  assert.equal((await request(endpoint+'/approve', {}, true)).status,200);
  assert.equal((await db.query('SELECT is_active FROM experiences WHERE id=$1',[oldId])).rows[0].is_active,false);
-});
-
-test('undo feed rejection removes its blacklist entry and restores reviewable categories', async () => {
- const route = '/admin/api/event-imports';
- const {feeds} = (await request(route,undefined,true)).body;
- // Restore a rejected feed event from the previous sync test.
- const rejected = (await db.query("SELECT id FROM event_submissions WHERE status='REJECTED' AND payload#>>'{event,title}'='Winter craft fair'")).rows[0];
- assert.ok(rejected);
- assert.equal((await request('/admin/api/submissions/'+rejected.id+'/undo',{},true)).status,200);
- const restored = (await db.query('SELECT payload,status FROM event_submissions WHERE id=$1',[rejected.id])).rows[0];
- assert.equal(restored.status,'PENDING');
- assert.deepEqual(restored.payload.event.categoryIds,[]);
- const preview = (await request(route,undefined,true)).body;
- assert.ok(!preview.feeds[1].items.some(item=>item.title==='Winter craft fair'));
 });
 
 test('manual submissions can omit description, type and categories and remain Pending with Other',async()=>{
