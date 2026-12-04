@@ -4,6 +4,12 @@ Hyena is an Android community calendar for finding nearby events, activities, an
 
 The app uses Kotlin, Jetpack Compose, and Material 3. A Node.js/Express API on Render serves event and review data stored in PostgreSQL on Aiven.
 
+## Download for Android
+
+[Download Hyena 1.0 Preview (APK)](https://github.com/omgitzjoe/HyenaApp/releases/download/v1.0.0-preview.1/Hyena-1.0-preview.apk) · Android 9 or newer
+
+This signed preview is for direct installation and testing. It cannot update a copy signed with a different key, including an Android Studio debug build. Use a device without Hyena installed if you want to keep your existing app and saved events intact.
+
 ## Documentation
 
 - [Software Requirements Specification](doc/Hyena_App_SRS.md): release scope, user and admin behavior, and acceptance checks.
