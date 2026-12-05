@@ -28,8 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.hyenaapp.data.repository.DeviceCalendar
-import com.example.hyenaapp.data.repository.deviceCalendars
+import com.example.hyenaapp.saved.DeviceCalendar
+import com.example.hyenaapp.saved.deviceCalendars
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 

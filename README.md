@@ -10,6 +10,12 @@ The app uses Kotlin, Jetpack Compose, and Material 3. A Node.js/Express API on R
 
 This signed preview is for direct installation and testing. It cannot update a copy signed with a different key, including an Android Studio debug build. Use a device without Hyena installed if you want to keep your existing app and saved events intact.
 
+## Where to start in the code
+
+- **Find events:** Android `ui/home/` owns the screen and filters; `discovery/` sends the search to `backend/services/discovery.js`.
+- **Save events:** Android `ui/saved/` shows the list and calendar; `saved/` stores and refreshes events on the phone. `reminders/` schedules Android notifications.
+- **Submit or import events:** Android `ui/submit/` sends drafts for review. The backend reads public feeds separately from reviewing or publishing events.
+
 ## Documentation
 
 - [Software Requirements Specification](doc/Hyena_App_SRS.md): release scope, user and admin behavior, and acceptance checks.

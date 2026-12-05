@@ -16,7 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.example.hyenaapp.data.repository.displaySchedule
+import com.example.hyenaapp.discovery.displaySchedule
 import com.example.hyenaapp.domain.model.Experience
 import com.example.hyenaapp.ui.components.ExperienceCard
 import com.example.hyenaapp.ui.components.PageHeader

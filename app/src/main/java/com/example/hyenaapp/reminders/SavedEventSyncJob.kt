@@ -6,7 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import com.example.hyenaapp.data.repository.SavedEventSync
+import com.example.hyenaapp.saved.SavedEventSync
 import kotlinx.coroutines.*
 
 class SavedEventSyncJob : JobService() {

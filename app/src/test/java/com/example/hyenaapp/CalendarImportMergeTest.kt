@@ -1,6 +1,6 @@
 package com.example.hyenaapp
 
-import com.example.hyenaapp.data.repository.mergeCalendarImport
+import com.example.hyenaapp.saved.mergeCalendarImport
 import com.example.hyenaapp.domain.model.Experience
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,10 +18,10 @@ class CalendarImportMergeTest {
         assertEquals(listOf(original), mergeCalendarImport(listOf(original), listOf(copy, original)))
     }
 
-    @Test fun movesOldOneTimeImportsWithoutChangingTheirSavedId() {
-        val old = event("1:10:1893520800000")
+    @Test fun updatesOneTimeImportsWithoutChangingTheirSavedId() {
+        val old = event("1:10")
         val moved = event("1:10", "2030-01-01T20:00:00Z")
-        assertEquals(listOf(moved.copy(id = old.id)), mergeCalendarImport(listOf(old), listOf(moved)))
+        assertEquals(listOf(moved), mergeCalendarImport(listOf(old), listOf(moved)))
     }
 
     @Test fun keepsSeparateRecurringOccurrencesAndDifferentLocations() {

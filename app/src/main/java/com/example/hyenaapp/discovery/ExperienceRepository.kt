@@ -1,8 +1,9 @@
-package com.example.hyenaapp.data.repository
+package com.example.hyenaapp.discovery
 
 import com.example.hyenaapp.data.remote.ApiClient
 import com.example.hyenaapp.data.remote.OccurrenceDto
 import com.example.hyenaapp.domain.model.Experience
+import com.example.hyenaapp.domain.model.NearbyLocation
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -10,22 +11,19 @@ import java.util.Locale
 
 object ExperienceRepository {
     suspend fun getExperiences(
-        query: String = "",
-        window: String = "today",
-        timeZone: String = ZoneId.systemDefault().id,
-        nearby: NearbyLocation? = null,
-        radiusMiles: Int = 10,
-        filters: DiscoveryFilters = DiscoveryFilters(),
-        limit: Int = 20
+        filters: DiscoveryFilters,
+        nearby: NearbyLocation,
+        radiusMiles: Int,
+        timeZone: String,
+        limit: Int
     ): List<Experience> {
-        requireNotNull(nearby) { "Location is required to discover nearby experiences." }
         return ApiClient.api.getExperiences(
-            query, window, timeZone,
-            nearby?.latitude, nearby?.longitude, if (nearby != null) radiusMiles else null,
+            filters.query.trim(), filters.window, timeZone,
+            nearby.latitude, nearby.longitude, radiusMiles,
             categoryIds = filters.categoryIds.takeIf { it.isNotEmpty() }?.joinToString(","),
             price = filters.priceMode,
             maxPrice = filters.maxPrice.takeIf { filters.priceMode == "max" },
-            date = filters.date.takeIf { window == "date" },
+            date = filters.date.takeIf { filters.window == "date" },
             limit = limit
         ).items.map { toExperience(it, timeZone) }
     }
@@ -63,8 +61,6 @@ internal fun formatInterval(startsAt: String, endsAt: String, zone: ZoneId): Str
     }
     return "${start.format(dateTime)}–$endLabel"
 }
-
-data class NearbyLocation(val latitude: Double, val longitude: Double)
 
 fun displaySchedule(experience: Experience, timeZone: String): String {
     return if (experience.occurrenceStart != null && experience.occurrenceEnd != null && experience.hasEndTime && !experience.allDay) {

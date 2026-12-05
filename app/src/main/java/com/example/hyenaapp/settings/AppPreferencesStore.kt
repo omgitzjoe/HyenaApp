@@ -1,17 +1,14 @@
-package com.example.hyenaapp.data.repository
+package com.example.hyenaapp.settings
 
 import android.content.Context
+import com.example.hyenaapp.discovery.DEFAULT_DISCOVERY_RADIUS_MILES
+import com.example.hyenaapp.discovery.DiscoveryFilters
+import com.example.hyenaapp.discovery.discoveryRadiusRange
+import com.example.hyenaapp.discovery.discoveryWindows
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.time.LocalDate
-
-internal const val DEFAULT_DISCOVERY_RADIUS_MILES = 10
-internal val discoveryRadiiMiles = listOf(DEFAULT_DISCOVERY_RADIUS_MILES, 25, 50, 100)
-internal val discoveryRadiusRange = 1..100
-
-internal fun parseDiscoveryRadiusMiles(value: String): Int? =
-    value.trim().toIntOrNull()?.takeIf { it in discoveryRadiusRange }
 
 /** Device preferences only. Coordinates and event drafts are never persisted here. */
 data class AppPreferences(

@@ -1,4 +1,4 @@
-package com.example.hyenaapp.data.repository
+package com.example.hyenaapp.discovery
 
 /** The picker and restored preferences use the same supported windows. */
 internal val discoveryWindows = listOf(
@@ -17,3 +17,10 @@ data class DiscoveryFilters(
     val priceMode: String = "any",
     val maxPrice: String = "25.00"
 )
+
+internal const val DEFAULT_DISCOVERY_RADIUS_MILES = 10
+internal val discoveryRadiiMiles = listOf(DEFAULT_DISCOVERY_RADIUS_MILES, 25, 50, 100)
+internal val discoveryRadiusRange = 1..100
+
+internal fun parseDiscoveryRadiusMiles(value: String): Int? =
+    value.trim().toIntOrNull()?.takeIf { it in discoveryRadiusRange }

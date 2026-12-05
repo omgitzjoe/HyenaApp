@@ -9,7 +9,8 @@ const {scheduleBounds}=require('../validation/submission');
 const {venueTimeZone}=require('../services/venueLocation');
 const {createVenueLookup}=require('../services/venueLookup');
 const {requestLimit}=require('../middleware/requestLimits');
-const {createEventImports,sources}=require('../services/eventImports');
+const {createEventImports}=require('../services/eventImports');
+const {sources}=require('../services/feedReader');
 const cookieName='hyena_admin';
 function sessionToken(req){const value=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='));const token=value?.slice(cookieName.length+1);return /^[a-f0-9]{64}$/.test(token||'')?token:null;}
 function sameOrigin(req,res,next){

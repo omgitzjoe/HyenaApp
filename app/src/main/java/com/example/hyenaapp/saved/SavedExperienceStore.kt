@@ -1,4 +1,4 @@
-package com.example.hyenaapp.data.repository
+package com.example.hyenaapp.saved
 
 import android.content.Context
 import com.example.hyenaapp.domain.model.Experience
@@ -11,19 +11,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Local snapshots; independent of Explore filters and available offline. */
+/** Local snapshots stay available offline and do not depend on the Home filters. */
 class SavedExperienceStore(context: Context) {
-    private val retiredDemoIds: Set<String> = context.assets.open("retired_demo_events.json").bufferedReader().use {
-        Gson().fromJson(it, Array<String>::class.java).toSet()
-    }
     private val preferences = context.applicationContext.getSharedPreferences("saved_experiences", Context.MODE_PRIVATE)
 
-    private fun read(): List<Experience> = SavedExperienceCodec.decode(preferences.getString("items", null)).filterNot { it.id in retiredDemoIds }
+    private fun read(): List<Experience> = SavedExperienceCodec.decode(preferences.getString("items", null))
     private fun write(items: List<Experience>) {
         if (!preferences.edit().putString("items", SavedExperienceCodec.encode(items)).commit()) throw IOException("Unable to persist saved experiences")
     }
     suspend fun load(): List<Experience> = withContext(Dispatchers.IO) { lock.withLock { read() } }
-    suspend fun save(items: List<Experience>) = withContext(Dispatchers.IO) { lock.withLock { write(items) } }
     suspend fun update(transform: (List<Experience>) -> List<Experience>): List<Experience> = withContext(Dispatchers.IO) {
         lock.withLock {
             val before = read()
@@ -55,7 +51,9 @@ internal object SavedExperienceCodec {
                 item.occurrenceStart?.let { Instant.parse(it) }
                 item.occurrenceEnd?.let { Instant.parse(it) }
             }
-            return items.distinctBy { it.id }.map { it.copy(offer = it.offer.orEmpty().takeUnless { value -> value == "Price not listed" || value == "Price unknown" }.orEmpty(), categories = it.categories.orEmpty(), priceLabel = it.priceLabel?.takeUnless { value -> value == "Price unknown" } ?: "") }
+            return items.distinctBy { it.id }.map {
+                it.copy(offer = it.offer.orEmpty(), categories = it.categories.orEmpty(), priceLabel = it.priceLabel.orEmpty())
+            }
         } catch (error: Exception) {
             throw IOException("Unable to read saved experiences", error)
         }

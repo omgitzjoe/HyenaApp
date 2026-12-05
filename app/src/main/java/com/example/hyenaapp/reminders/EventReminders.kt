@@ -14,7 +14,7 @@ import com.example.hyenaapp.domain.model.Experience
 import com.google.gson.Gson
 import java.time.Instant
 import kotlinx.coroutines.*
-import com.example.hyenaapp.data.repository.SavedEventSync
+import com.example.hyenaapp.saved.SavedEventSync
 
 internal fun reminderTrigger(start: String?, minutes: Int, now: Long): Long? =
     runCatching { Instant.parse(start).toEpochMilli() - minutes * 60_000L }.getOrNull()
@@ -95,13 +95,6 @@ class EventReminders(private val context: Context) {
         val savedIds = experiences.map { it.id }.toSet()
         val existing = records().associateBy { it.id }
         val editor = choices.edit()
-        if (!choices.getBoolean("migrated", false)) {
-            // Existing per-event alarms become custom choices.
-            existing.values.filter { it.id in savedIds }.forEach {
-                editor.putInt("event:${it.id}", it.minutes)
-            }
-            editor.putBoolean("migrated", true)
-        }
         choices.all.keys.filter { it.startsWith("event:") && it.removePrefix("event:") !in savedIds }
             .forEach { editor.remove(it) }
         editor.apply()
@@ -129,10 +122,6 @@ class EventReminders(private val context: Context) {
 
     fun restore() {
         records().forEach { record ->
-            if (record.id == "notification-test") {
-                cancel(record.id)
-                return@forEach
-            }
             val now = System.currentTimeMillis()
             val trigger = runCatching { Instant.parse(record.start).toEpochMilli() - record.minutes * 60_000L }.getOrNull()
             val end = runCatching { Instant.parse(record.end ?: record.start).toEpochMilli() }.getOrNull()
@@ -144,10 +133,6 @@ class EventReminders(private val context: Context) {
     @android.annotation.SuppressLint("MissingPermission")
     fun deliver(id: String) {
         synchronized(deliveryLock) {
-            if (id == "notification-test") {
-                cancel(id)
-                return
-            }
             val record = records().firstOrNull { it.id == id } ?: return
             val trigger = runCatching { Instant.parse(record.start).toEpochMilli() - record.minutes * 60_000L }.getOrNull() ?: return
             if (!reminderIsDue(record.start, record.minutes, System.currentTimeMillis())) { setAlarm(trigger, id); return }

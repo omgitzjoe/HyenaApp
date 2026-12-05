@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.hyenaapp.ui.components.PageHeader
 import com.example.hyenaapp.ui.components.FormSection
 import com.example.hyenaapp.data.remote.ApiClient
-import com.example.hyenaapp.data.repository.NearbyLocation
+import com.example.hyenaapp.domain.model.NearbyLocation
 import android.location.Geocoder
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers

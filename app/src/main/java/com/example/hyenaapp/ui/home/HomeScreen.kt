@@ -22,12 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.hyenaapp.data.repository.DEFAULT_DISCOVERY_RADIUS_MILES
-import com.example.hyenaapp.data.repository.DiscoveryFilters
-import com.example.hyenaapp.data.repository.ExperienceRepository
-import com.example.hyenaapp.data.repository.NearbyLocation
+import com.example.hyenaapp.discovery.DEFAULT_DISCOVERY_RADIUS_MILES
+import com.example.hyenaapp.discovery.DiscoveryFilters
+import com.example.hyenaapp.discovery.ExperienceRepository
 import com.example.hyenaapp.domain.model.Experience
-import com.example.hyenaapp.ui.components.DiscoveryWindowPicker
+import com.example.hyenaapp.domain.model.NearbyLocation
 import com.example.hyenaapp.ui.components.EventCalendar
 import com.example.hyenaapp.ui.components.ExperienceCard
 import com.example.hyenaapp.ui.components.PageHeader
@@ -185,8 +184,6 @@ private suspend fun loadDiscoverableExperiences(
     radiusMiles: Int,
     timeZone: String
 ): List<Experience> = ExperienceRepository.getExperiences(
-    query = filters.query.trim(),
-    window = filters.window,
     timeZone = timeZone,
     nearby = nearby,
     radiusMiles = radiusMiles,

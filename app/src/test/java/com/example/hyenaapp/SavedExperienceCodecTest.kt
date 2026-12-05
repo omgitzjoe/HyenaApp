@@ -1,8 +1,8 @@
 package com.example.hyenaapp
 
-import com.example.hyenaapp.data.repository.SavedExperienceCodec
-import com.example.hyenaapp.data.repository.displaySchedule
-import com.example.hyenaapp.data.repository.isExpiredSavedSnapshot
+import com.example.hyenaapp.saved.SavedExperienceCodec
+import com.example.hyenaapp.discovery.displaySchedule
+import com.example.hyenaapp.saved.isExpiredSavedSnapshot
 import java.time.Instant
 import com.example.hyenaapp.domain.model.Experience
 import java.io.IOException

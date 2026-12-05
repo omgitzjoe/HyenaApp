@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { calendarRows, rexburgRows, normalize } = require('../services/eventImports');
+const { calendarRows, rexburgRows, normalize } = require('../services/feedReader');
 const { tribeRows } = require('../services/localEventSources');
 
 const now = new Date('2026-11-17T18:00:00Z');

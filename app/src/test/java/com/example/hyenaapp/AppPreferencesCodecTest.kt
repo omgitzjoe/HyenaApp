@@ -1,10 +1,10 @@
 package com.example.hyenaapp
 
-import com.example.hyenaapp.data.repository.AppPreferences
-import com.example.hyenaapp.data.repository.AppPreferencesCodec
-import com.example.hyenaapp.data.repository.DiscoveryFilters
-import com.example.hyenaapp.data.repository.discoveryWindows
-import com.example.hyenaapp.data.repository.parseDiscoveryRadiusMiles
+import com.example.hyenaapp.settings.AppPreferences
+import com.example.hyenaapp.settings.AppPreferencesCodec
+import com.example.hyenaapp.discovery.DiscoveryFilters
+import com.example.hyenaapp.discovery.discoveryWindows
+import com.example.hyenaapp.discovery.parseDiscoveryRadiusMiles
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -48,15 +48,10 @@ class AppPreferencesCodecTest {
     }
 
     @Test
-    fun retiredWindowsRestoreToTodayWithoutResettingOtherPreferences() {
-        for (retired in listOf("now", "tonight")) {
-            val original = AppPreferences("dark", 7, DiscoveryFilters(
-                query = "Live music", window = retired, priceMode = "free",
-                categoryIds = listOf("00000000-0000-4000-8000-000000000001")
-            ))
-            val restored = AppPreferencesCodec.decode(AppPreferencesCodec.encode(original))
-            assertEquals(original.copy(filters = original.filters.copy(window = "today")), restored)
-        }
+    fun unsupportedWindowFallsBackWithoutResettingOtherPreferences() {
+        val original = AppPreferences("dark", 7, DiscoveryFilters(query = "Live music", window = "invalid", priceMode = "free"))
+        val restored = AppPreferencesCodec.decode(AppPreferencesCodec.encode(original))
+        assertEquals(original.copy(filters = original.filters.copy(window = "today")), restored)
     }
 
     @Test

@@ -1,6 +1,6 @@
 -- Fictional demonstration catalog. All venues and offers are invented.
 -- Run the entire script in DBeaver. Stable IDs preserve references; reruns refresh relative dates.
--- Full fixture set: includes public demo accounts/sessions; use refresh_mock_catalog.sql for catalog-only updates.
+-- Full fixture set: includes public demo accounts/sessions.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 INSERT INTO businesses (id, time_zone, name, description, address, city, region, postal_code, latitude, longitude, phone, website_url, image_url, is_active) VALUES

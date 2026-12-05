@@ -98,12 +98,15 @@ test('limits are applied to matched experiences, not joined category rows',async
 test('selected historical date no longer exposes expired occurrences',async()=>{
     const r=await get('?window=date&date=2020-01-01&limit=100');assert.equal(r.body.count,0);
 });
-test('now and tonight HTTP windows differ',async()=>{
-    assert.equal((await get('?window=now')).body.count,0);
-    assert.equal((await get('?window=tonight')).body.count,3);
+test('HTTP rejects retired windows', async () => {
+    for (const window of ['now', 'tonight']) {
+        const r = await get('?window=' + window);
+        assert.equal(r.status, 400);
+        assert.equal(r.body.error.code, 'INVALID_WINDOW');
+    }
 });
 test('overnight database schedule is visible during the following local day',async()=>{
-    const r=await discoverExperiences(db,{window:'now'},'2026-10-28T06:30:00Z',logger);
+    const r=await discoverExperiences(db,{window:'today'},'2026-10-28T06:30:00Z',logger);
     assert.ok(r.items.some(x=>x.id===ids.overnight));
 });
 test('detail endpoint still works and returns date-only strings and ordered weekdays',async()=>{
@@ -144,11 +147,6 @@ test('distance handles antimeridian', async () => {
 test('HTTP rejects malformed proximity and time zone', async () => {
     for (const query of ['?latitude=91&longitude=0', '?timeZone=Mars%2FUnknown', '?latitude=0', '?radiusMiles=5']) assert.equal((await get(query)).status, 400);
 });
-test('HTTP viewer tonight differs from venue tonight', async () => {
-    assert.equal((await get('?window=tonight&timeZone=UTC')).body.count, 3);
-    assert.equal((await get('?window=tonight&timeZone=Asia%2FTokyo')).body.count, 0);
-});
-
 test('Free uses numeric zero and excludes unknown prices', async () => {
     const r = await get('?window=all&price=free');
     assert.equal(r.status,200); assert.deepEqual(r.body.items.map(x=>x.id),[ids.valid]);
