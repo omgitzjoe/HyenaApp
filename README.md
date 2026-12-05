@@ -6,9 +6,9 @@ The app uses Kotlin, Jetpack Compose, and Material 3. A Node.js/Express API on R
 
 ## Download for Android
 
-[Download Hyena 1.0 Preview (APK)](https://github.com/omgitzjoe/HyenaApp/releases/download/v1.0.0-preview.1/Hyena-1.0-preview.apk) · Android 9 or newer
+[Download Hyena 1.0 Preview 2 (APK)](https://github.com/omgitzjoe/HyenaApp/releases/download/v1.0.0-preview.2/Hyena-1.0-preview.2.apk) · 5.6 MB · Android 9 or newer
 
-This signed preview is for direct installation and testing. It cannot update a copy signed with a different key, including an Android Studio debug build. Use a device without Hyena installed if you want to keep your existing app and saved events intact.
+This signed preview is for direct installation and testing. It uses a different signing key from Preview 1 and Android Studio debug builds, so it cannot update either in place. To keep your saved events, try it on a device without Hyena installed rather than uninstalling your current copy.
 
 ## Where to start in the code
 
