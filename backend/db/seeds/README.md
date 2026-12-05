@@ -4,4 +4,4 @@
 
 On an existing database use `npm run migrate` or `npm start`; do not reset the schema or reseed the database. Migration 010 preserves event records and remaps their categories and editable review submissions. Free and Cheap are not categories; the separate price filters use the actual event price. Migration 011 clears explicit Other tags while retaining Other as a discovery filter for uncategorized listings.
 
-The old mock catalog generator and its identities describe a historical, pre-lightweight schema; do not run the generator or its output against a current database. Historical fixtures are kept under `backend/tests/fixtures` and run only by tests.
+Historical fixtures are kept under `backend/tests/fixtures` and run only by tests.

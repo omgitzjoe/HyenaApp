@@ -1,4 +1,4 @@
-package com.example.hyenaapp.data.repository
+package com.example.hyenaapp.saved
 
 import com.example.hyenaapp.domain.model.Experience
 
@@ -28,16 +28,13 @@ internal fun mergeCalendarImport(
 ): List<Experience> {
     val updated = saved.toMutableList()
     val savedIds = saved.withIndex().associate { (index, event) -> event.id to index }
-    val legacyIds = saved.withIndex()
-        .filter { (_, event) -> event.id.startsWith(DEVICE_CALENDAR_ID_PREFIX) && event.id.count { it == ':' } == 3 }
-        .groupBy { (_, event) -> event.id.substringBeforeLast(':') }
     val unmatched = mutableListOf<Experience>()
 
     // Apply provider identity matches first so edits to the original event beat copies in other calendars.
     for (event in imported.distinctBy { it.id }) {
-        val index = savedIds[event.id] ?: legacyIds[event.id]?.singleOrNull()?.index
+        val index = savedIds[event.id]
         if (index == null) unmatched.add(event)
-        else updated[index] = event.copy(id = saved[index].id)
+        else updated[index] = event
     }
 
     val occurrences = updated.asSequence()

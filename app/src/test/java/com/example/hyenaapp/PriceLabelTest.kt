@@ -1,6 +1,6 @@
 package com.example.hyenaapp
 
-import com.example.hyenaapp.data.repository.priceLabel
+import com.example.hyenaapp.discovery.priceLabel
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

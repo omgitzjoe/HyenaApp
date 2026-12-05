@@ -1,2 +1,0 @@
--- Retired: fictional catalog refreshes are no longer supported.
--- Use sample_data.sql for categories only. This script intentionally changes no data.

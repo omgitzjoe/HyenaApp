@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
-import com.example.hyenaapp.data.repository.AppPreferencesStore
+import com.example.hyenaapp.settings.AppPreferencesStore
 import com.example.hyenaapp.ui.theme.HyenaAppTheme
 
 class MainActivity : ComponentActivity() {

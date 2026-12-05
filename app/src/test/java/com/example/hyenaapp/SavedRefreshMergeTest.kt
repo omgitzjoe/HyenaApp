@@ -1,6 +1,6 @@
 package com.example.hyenaapp
 
-import com.example.hyenaapp.data.repository.mergeSavedRefresh
+import com.example.hyenaapp.saved.mergeSavedRefresh
 import com.example.hyenaapp.domain.model.Experience
 import com.example.hyenaapp.reminders.reminderIsDue
 import org.junit.Assert.*

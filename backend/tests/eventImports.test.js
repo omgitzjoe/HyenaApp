@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { calendarRows, normalize } = require('../services/eventImports');
+const { calendarRows, normalize } = require('../services/feedReader');
 
 test('calendar imports decode folded titles, UTC times, and exclusive all-day ends', () => {
     const calendar = [
@@ -43,7 +43,7 @@ test('structured local feeds decode HTML and use venue city to reject out-of-reg
 });
 
 test('coordinate radius filtering excludes distant venues even when the feed is local', () => {
-    const { rexburgRows } = require('../services/eventImports');
+    const { rexburgRows } = require('../services/feedReader');
     const base = {id:1,title:'Show',venue:'100 Main St',start_at:'2026-11-20T18:00:00-07:00',end_at:'2026-11-20T19:00:00-07:00'};
     const rows = rexburgRows(JSON.stringify({events:[
         {...base,latitude:43.82,longitude:-111.79},

@@ -22,9 +22,7 @@ function findOccurrence(schedule, filters, now) {
     const target = filters.window === "date"
         ? Temporal.PlainDate.from(filters.date)
         : today.add({ days: filters.window === "tomorrow" ? 1 : 0 });
-    const windowStart = filters.window === "tonight"
-        ? target.toPlainDateTime("17:00").toZonedDateTime(windowZone, { disambiguation: "compatible" }).toInstant()
-        : target.toZonedDateTime(windowZone).toInstant();
+    const windowStart = target.toZonedDateTime(windowZone).toInstant();
     const windowEnd = target.add({ days: 1 }).toZonedDateTime(windowZone).toInstant();
     if (Temporal.Instant.compare(windowStart, windowEnd) >= 0) return null;
     if (!["ONCE", "WEEKLY"].includes(schedule.scheduleKind)) throw new RangeError("Unknown schedule kind");
@@ -46,12 +44,10 @@ function findOccurrence(schedule, filters, now) {
         if (Temporal.Instant.compare(endsAt, startsAt) <= 0) continue;
         if (Temporal.Instant.compare(startsAt, windowEnd) >= 0 || Temporal.Instant.compare(endsAt, windowStart) <= 0) continue;
         if (Temporal.Instant.compare(endsAt, instant) <= 0) continue;
-        if (filters.window === "now" && Temporal.Instant.compare(startsAt, instant) > 0) continue;
         const occurrence = {
             startsAt: startsAt.toString(), endsAt: endsAt.toString(), timeZone: zone,
             localDate: start.toPlainDate().toString(),
-            status: Temporal.Instant.compare(endsAt, instant) <= 0 ? "EXPIRED"
-                : Temporal.Instant.compare(startsAt, instant) <= 0 ? "ONGOING" : "UPCOMING"
+            status: Temporal.Instant.compare(startsAt, instant) <= 0 ? "ONGOING" : "UPCOMING"
         };
         if (!next || Temporal.Instant.compare(startsAt, Temporal.Instant.from(next.startsAt)) < 0) next = occurrence;
     }

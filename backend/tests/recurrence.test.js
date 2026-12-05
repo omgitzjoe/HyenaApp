@@ -24,18 +24,14 @@ test('tomorrow follows the viewer calendar date across UTC midnight', () => {
     assert.equal(findOccurrence(event, utc, clock), null);
 });
 test('today excludes a historical one-time event', () => assert.equal(occurrence({ startDate: '2020-01-01', endDate: '2020-01-01' }), null));
-test('tonight includes exact 17:00 start', () => assert.ok(occurrence({}, 'tonight')));
-test('tonight excludes exact 17:00 end', () => assert.equal(occurrence({ startTime: '16:00', endTime: '17:00' }, 'tonight'), null));
-test('tonight includes an event already running when evening starts', () => assert.ok(occurrence({ startTime: '16:00', endTime: '18:00' }, 'tonight')));
-test('now excludes upcoming events', () => assert.equal(occurrence({}, 'now'), null));
-test('now includes exact start', () => assert.equal(occurrence({ startTime: '12:00', endTime: '13:00' }, 'now').status, 'ONGOING'));
-test('now excludes exact end', () => assert.equal(occurrence({ startTime: '11:00', endTime: '12:00' }, 'now'), null));
+test('today reports an event at its exact start as ongoing', () => assert.equal(occurrence({ startTime: '12:00', endTime: '13:00' }, 'today').status, 'ONGOING'));
+test('today excludes an event at its exact end', () => assert.equal(occurrence({ startTime: '11:00', endTime: '12:00' }, 'today'), null));
 test('today includes yesterday overnight until its end', () => {
     const result = occurrence({ startDate: '2026-10-27', endDate: '2026-10-27', startTime: '23:00', endTime: '01:00', endsNextDay: true }, 'today', '2026-10-28T06:30:00Z');
     assert.equal(result.localDate, '2026-10-27');
     assert.equal(result.status, 'ONGOING');
 });
-test('overnight event expires exactly at end', () => assert.equal(occurrence({ startDate: '2026-10-27', endDate: '2026-10-27', startTime: '23:00', endTime: '01:00', endsNextDay: true }, 'now', '2026-10-28T07:00:00Z'), null));
+test('overnight event expires exactly at end', () => assert.equal(occurrence({ startDate: '2026-10-27', endDate: '2026-10-27', startTime: '23:00', endTime: '01:00', endsNextDay: true }, 'today', '2026-10-28T07:00:00Z'), null));
 test('weekly weekdays match ISO Monday=1 to Sunday=7', () => {
     assert.ok(occurrence({ scheduleKind: 'WEEKLY', endDate: null, weekdays: [1, 3, 5] }));
     assert.equal(occurrence({ scheduleKind: 'WEEKLY', endDate: null, weekdays: [2] }), null);
@@ -43,7 +39,7 @@ test('weekly weekdays match ISO Monday=1 to Sunday=7', () => {
 test('weekly future start is not active today', () => assert.equal(occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-12-01', endDate: null, weekdays: [3] }), null));
 test('weekly final start date is inclusive', () => assert.ok(occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-01-01', endDate: '2026-10-28', weekdays: [3] })));
 test('expired weekly date range is excluded', () => assert.equal(occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-01-01', endDate: '2026-10-27', weekdays: [3] }), null));
-test('weekly overnight honors yesterday weekday and inclusive last start date', () => assert.ok(occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-01-01', endDate: '2026-10-27', weekdays: [2], startTime: '23:00', endTime: '01:00', endsNextDay: true }, 'now', '2026-10-28T06:30:00Z')));
+test('weekly overnight honors yesterday weekday and inclusive last start date', () => assert.ok(occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-01-01', endDate: '2026-10-27', weekdays: [2], startTime: '23:00', endTime: '01:00', endsNextDay: true }, 'today', '2026-10-28T06:30:00Z')));
 test('selected past dates exclude expired occurrences', () => assert.equal(occurrence({ startDate: '2020-01-01', endDate: '2020-01-01' }, 'date', now, '2020-01-01'), null));
 test('today is evaluated in venue time zone, not server date', () => {
     assert.ok(occurrence({ timeZone: 'Asia/Tokyo', startDate: '2026-10-29', endDate: '2026-10-29', startTime: '10:00', endTime: '12:00' }));
@@ -66,7 +62,7 @@ test('weekly local wall time survives offset transition', () => {
 });
 test('nonpositive interval after gap resolution is omitted', () => assert.equal(occurrence({ startDate: '2026-03-08', endDate: '2026-03-08', startTime: '02:30', endTime: '03:15' }, 'date', '2026-03-08T07:00:00Z', '2026-03-08'), null));
 test('full local-day interval chooses earliest matching occurrence once per listing', () => {
-    const r = occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-01-01', endDate: null, weekdays: [1,2,3,4,5,6,7], startTime: '08:00', endTime: '08:00', endsNextDay: true }, 'now', '2026-10-28T12:00:00Z');
+    const r = occurrence({ scheduleKind: 'WEEKLY', startDate: '2026-01-01', endDate: null, weekdays: [1,2,3,4,5,6,7], startTime: '08:00', endTime: '08:00', endsNextDay: true }, 'today', '2026-10-28T12:00:00Z');
     assert.equal(r.localDate, '2026-10-27');
 });
 test('fractional-second ordering uses instants rather than lexical timestamps', () => {
@@ -96,11 +92,6 @@ for (const [name,query] of Object.entries({
     'invalid area':{areaId:'bad'}, 'invalid category':{categoryId:'bad'}, 'unsupported cursor':{cursor:'abc'}
 })) test(`rejects ${name}`,()=>assert.throws(()=>parseDiscoveryQuery(query),DiscoveryQueryError));
 
-test('viewer tonight uses Denver evening rather than New York evening', () => {
-    const event = { ...base, timeZone: 'America/New_York', startTime: '18:00', endTime: '19:00' };
-    assert.ok(findOccurrence(event, filters('tonight'), now));
-    assert.equal(findOccurrence(event, { ...filters('tonight'), timeZone: 'America/Denver' }, now), null);
-});
 test('viewer date includes following venue calendar day', () => {
     const event = { ...base, timeZone: 'UTC', startDate: '2026-10-29', endDate: '2026-10-29', startTime: '01:00', endTime: '02:00' };
     assert.equal(findOccurrence(event, { ...filters('date', '2026-10-28'), timeZone: 'America/Denver' }, now).startsAt, '2026-10-29T01:00:00Z');
@@ -108,12 +99,6 @@ test('viewer date includes following venue calendar day', () => {
 test('viewer date handles international date line', () => {
     const event = { ...base, timeZone: 'Pacific/Kiritimati', startDate: '2026-10-29', endDate: '2026-10-29', startTime: '12:00', endTime: '13:00' };
     assert.ok(findOccurrence(event, { ...filters('date', '2026-10-28'), timeZone: 'Pacific/Honolulu' }, now));
-});
-test('now is independent of viewer time zone', () => {
-    const event = { ...base, timeZone: 'UTC', startTime: '17:00', endTime: '19:00' };
-    for (const timeZone of ['Pacific/Kiritimati', 'Pacific/Honolulu', 'America/New_York']) {
-        assert.equal(findOccurrence(event, { ...filters('now'), timeZone }, now).status, 'ONGOING');
-    }
 });
 test('viewer midnight excludes exact end boundary', () => {
     const event = { ...base, timeZone: 'UTC', startTime: '05:00', endTime: '06:00' };

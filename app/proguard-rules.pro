@@ -1,21 +1,50 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
-
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Retrofit and Gson supply rules for endpoint annotations and generic metadata.
+# These app models use field names as wire/storage keys (no @SerializedName).
+# Keep only the reflected classes and instance fields; allow class names and
+# unrelated members to be optimized/obfuscated.
+-keep,allowoptimization,allowobfuscation class com.example.hyenaapp.data.remote.ExperienceResponse,
+    com.example.hyenaapp.data.remote.ExperienceDto,
+    com.example.hyenaapp.data.remote.OccurrenceDto,
+    com.example.hyenaapp.data.remote.CategoryResponse,
+    com.example.hyenaapp.data.remote.CategoryDto,
+    com.example.hyenaapp.data.remote.BusinessResponse,
+    com.example.hyenaapp.data.remote.BusinessDto,
+    com.example.hyenaapp.data.remote.VenueProposal,
+    com.example.hyenaapp.data.remote.SubmissionVenue,
+    com.example.hyenaapp.data.remote.SubmissionSchedule,
+    com.example.hyenaapp.data.remote.SubmittedEvent,
+    com.example.hyenaapp.data.remote.EventSubmissionRequest,
+    com.example.hyenaapp.data.remote.SubmissionResponse,
+    com.example.hyenaapp.data.remote.SubmissionReceipt,
+    com.example.hyenaapp.data.remote.EventReportRequest,
+    com.example.hyenaapp.data.remote.EventReportResponse,
+    com.example.hyenaapp.data.remote.SavedRefreshResponse,
+    com.example.hyenaapp.domain.model.Experience,
+    com.example.hyenaapp.domain.model.EventCategory,
+    com.example.hyenaapp.reminders.EventReminder,
+    com.example.hyenaapp.settings.AppPreferences,
+    com.example.hyenaapp.discovery.DiscoveryFilters
+-keepclassmembers,allowoptimization class com.example.hyenaapp.data.remote.ExperienceResponse,
+    com.example.hyenaapp.data.remote.ExperienceDto,
+    com.example.hyenaapp.data.remote.OccurrenceDto,
+    com.example.hyenaapp.data.remote.CategoryResponse,
+    com.example.hyenaapp.data.remote.CategoryDto,
+    com.example.hyenaapp.data.remote.BusinessResponse,
+    com.example.hyenaapp.data.remote.BusinessDto,
+    com.example.hyenaapp.data.remote.VenueProposal,
+    com.example.hyenaapp.data.remote.SubmissionVenue,
+    com.example.hyenaapp.data.remote.SubmissionSchedule,
+    com.example.hyenaapp.data.remote.SubmittedEvent,
+    com.example.hyenaapp.data.remote.EventSubmissionRequest,
+    com.example.hyenaapp.data.remote.SubmissionResponse,
+    com.example.hyenaapp.data.remote.SubmissionReceipt,
+    com.example.hyenaapp.data.remote.EventReportRequest,
+    com.example.hyenaapp.data.remote.EventReportResponse,
+    com.example.hyenaapp.data.remote.SavedRefreshResponse,
+    com.example.hyenaapp.domain.model.Experience,
+    com.example.hyenaapp.domain.model.EventCategory,
+    com.example.hyenaapp.reminders.EventReminder,
+    com.example.hyenaapp.settings.AppPreferences,
+    com.example.hyenaapp.discovery.DiscoveryFilters {
+    !static !transient <fields>;
+}

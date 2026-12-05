@@ -1,7 +1,7 @@
 package com.example.hyenaapp
 
 import com.example.hyenaapp.data.remote.OccurrenceDto
-import com.example.hyenaapp.data.repository.formatOccurrence
+import com.example.hyenaapp.discovery.formatOccurrence
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.ZoneId
